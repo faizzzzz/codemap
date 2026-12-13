@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+.gradle/
+.intellijPlatform/
+.kotlin/
+.idea/
+*.iml
+out/
+.claude/settings.local.json

@@ -1,0 +1,22 @@
+{
+  "name": "codemap-webview",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Shared CodeMap graph UI, embedded by the IntelliJ plugin (JCEF) and the VS Code extension (Webview).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "cytoscape": "^3.35.1",
+    "cytoscape-elk": "^2.4.0",
+    "elkjs": "^0.12.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

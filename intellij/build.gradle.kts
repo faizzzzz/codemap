@@ -1,0 +1,79 @@
+plugins {
+    id("java")
+    id("org.jetbrains.kotlin.jvm") version "2.1.20"
+    id("org.jetbrains.intellij.platform") version "2.6.0"
+}
+
+group = "dev.codemap"
+version = "0.1.0"
+
+kotlin {
+    jvmToolchain(21)
+}
+
+repositories {
+    mavenCentral()
+    intellijPlatform {
+        defaultRepositories()
+    }
+}
+
+dependencies {
+    intellijPlatform {
+        intellijIdeaCommunity("2025.1")
+        // Java PSI + UAST. Kotlin files are read through UAST, which the bundled Kotlin plugin provides at runtime.
+        bundledPlugin("com.intellij.java")
+    }
+    // The platform ships Gson (lib/util-8.jar); compile against it instead of bundling a second copy.
+    compileOnly("com.google.code.gson:gson:2.11.0")
+}
+
+intellijPlatform {
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = "251"
+            untilBuild = provider { null }
+        }
+    }
+}
+
+// The sandbox hot-reloads a plugin whose jar changed since the last run. CodeMap is not
+// unload-safe yet, so that reload leaves it half-loaded and the tool window blank.
+// Restart the sandbox after rebuilding instead.
+tasks.runIde {
+    autoReload = false
+}
+
+// ---------------------------------------------------------------- shared web UI
+// The graph UI lives in ../webview and is shared with the VS Code extension.
+// It is built into a single index.html and packaged as the resource /webview/index.html.
+
+val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+val npm = if (isWindows) "npm.cmd" else "npm"
+val webviewDir = layout.projectDirectory.dir("../webview")
+val webviewOut = layout.buildDirectory.dir("generated/webview")
+
+val npmInstall by tasks.registering(Exec::class) {
+    group = "webview"
+    workingDir = webviewDir.asFile
+    commandLine(npm, "install")
+    inputs.file(webviewDir.file("package.json"))
+    outputs.dir(webviewDir.dir("node_modules"))
+}
+
+val buildWebview by tasks.registering(Exec::class) {
+    group = "webview"
+    dependsOn(npmInstall)
+    workingDir = webviewDir.asFile
+    val outDir = webviewOut.get().dir("webview").asFile.absolutePath
+    commandLine(npm, "run", "build", "--", "--outDir", outDir, "--emptyOutDir")
+    inputs.dir(webviewDir.dir("src"))
+    inputs.files(webviewDir.file("index.html"), webviewDir.file("vite.config.ts"), webviewDir.file("package.json"))
+    outputs.dir(webviewOut)
+}
+
+sourceSets {
+    main {
+        resources.srcDir(files(webviewOut).builtBy(buildWebview))
+    }
+}

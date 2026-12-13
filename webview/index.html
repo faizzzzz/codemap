@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CodeMap</title>
+  </head>
+  <body>
+    <header id="toolbar">
+      <div class="tabs" role="tablist">
+        <button data-level="packages" title="Package dependency map">Packages</button>
+        <button data-level="classes" title="Classes grouped by package">Classes</button>
+        <button data-level="methods" title="Method call graph">Methods</button>
+      </div>
+      <label class="toggle" title="Classes view: draw each class as a box of its methods, with method-level calls">
+        <input type="checkbox" id="show-methods" checked /> Methods in classes
+      </label>
+      <label class="toggle" title="How call lines are drawn: all, faint until you hover or select, or only for the hovered/selected node">
+        Lines
+        <select id="edges">
+          <option value="all">All</option>
+          <option value="faint">Faint</option>
+          <option value="selected">On select</option>
+        </select>
+      </label>
+      <label class="toggle" title="Show only changes and what they affect up and down the call stack">
+        <input type="checkbox" id="review" /> Review changes
+      </label>
+      <label class="toggle" title="Call hops of impact to show around each change">
+        Depth
+        <select id="depth">
+          <option value="1">1</option>
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <div id="scope"></div>
+      <span class="spacer"></span>
+      <input id="search" type="search" placeholder="Search  /" autocomplete="off" />
+      <label class="toggle" title="Highlight the declaration under the editor caret">
+        <input type="checkbox" id="follow" checked /> Follow caret
+      </label>
+      <button id="drill" title="Drill into the selection (Enter)">Drill in</button>
+      <button id="up" title="Up one level (Backspace)">Up</button>
+      <button id="fit" title="Fit to view (F)">Fit</button>
+      <button id="relayout" title="Run the layout again">Layout</button>
+      <button id="refresh" title="Rebuild the map from scratch">Rebuild</button>
+    </header>
+    <div id="body">
+      <main>
+        <div id="graph"></div>
+        <div id="hint" hidden></div>
+      </main>
+      <aside id="side" hidden>
+        <section id="inspector" hidden></section>
+        <section id="changes" hidden></section>
+      </aside>
+    </div>
+    <footer>
+      <span id="status">Waiting for the IDE…</span>
+      <span class="spacer"></span>
+      <span class="legend">
+        <i class="sw added"></i>Added <i class="sw modified"></i>Modified <i class="sw removed"></i>Removed
+        <i class="sw up"></i>Callers (up) <i class="sw down"></i>Callees (down)
+        <i class="sw entry"></i>Entry point
+      </span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

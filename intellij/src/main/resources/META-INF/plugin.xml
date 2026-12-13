@@ -1,0 +1,23 @@
+<idea-plugin>
+    <id>dev.codemap.intellij</id>
+    <name>CodeMap</name>
+    <vendor>CodeMap</vendor>
+    <description><![CDATA[
+    A live architecture map of your code, built for reviewing changes.
+    <ul>
+      <li>Packages, classes and method call graphs instead of lines of code.</li>
+      <li>Updates as the code changes.</li>
+      <li>Review mode: see what changed and what it affects up and down the call stack.</li>
+    </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.java</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="CodeMap"
+                    anchor="right"
+                    icon="/icons/codemap.svg"
+                    factoryClass="dev.codemap.ui.CodeMapToolWindowFactory"/>
+    </extensions>
+</idea-plugin>

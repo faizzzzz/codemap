@@ -1,0 +1,6 @@
+* text=auto
+# Shell scripts must keep LF line endings to run on macOS/Linux; batch files want CRLF.
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.jar binary
