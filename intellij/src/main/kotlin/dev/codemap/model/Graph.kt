@@ -44,9 +44,22 @@ data class GraphEdge(
     }
 }
 
+/** A GitHub pull request, as `gh` describes it. */
+data class PullRequest(
+    val number: Int,
+    val title: String,
+    val url: String? = null,
+    val author: String? = null,
+    /** Target branch, e.g. "main". */
+    val baseRef: String,
+    /** Source branch. */
+    val headRef: String = "",
+    val draft: Boolean = false,
+)
+
 /** What the diff marks on the graph are relative to. */
 data class Comparison(
-    /** "off" | "head" | "branch" */
+    /** "off" | "head" | "branch" | "pr" */
     val mode: String,
     val label: String = "",
     /** Abbreviated base commit. */
@@ -54,6 +67,8 @@ data class Comparison(
     /** Changed Java/Kotlin files. */
     val files: Int = 0,
     val error: String? = null,
+    /** The pull request being reviewed, in "pr" mode. */
+    val pr: PullRequest? = null,
 )
 
 data class CodeGraph(

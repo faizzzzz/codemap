@@ -5,7 +5,7 @@ import './styles.css';
 import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
-import type { CodeGraph, Comparison, CompareMode, GraphNode, HostMessage, Theme } from './model';
+import type { CodeGraph, Comparison, CompareMode, GraphNode, HostMessage, PullRequest, Theme } from './model';
 
 cytoscape.use(elk);
 
@@ -23,6 +23,9 @@ let selectedId: string | null = null;
 let inspectedId: string | null = null;
 let generatedAt = 0;
 let edgeMode: EdgeMode = readEdgeMode();
+/** Open pull requests, once the host has listed them; `checkingOut` is the PR being checked out. */
+let prs: { list: PullRequest[] | null; error?: string; checkingOut?: number } = { list: null };
+let noticeTimer = 0;
 const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true };
 
 const cy: Core = cytoscape({
@@ -48,6 +51,8 @@ function onHostMessage(m: HostMessage) {
   if (m.type === 'graph') setGraph(m.graph);
   else if (m.type === 'theme') applyTheme(m);
   else if (m.type === 'focus') focusFromEditor(m.nodeId);
+  else if (m.type === 'prs') { prs = { list: m.prs, error: m.error }; renderPrs(); }
+  else if (m.type === 'notice') showNotice(m.text, m.error);
 }
 
 function setGraph(g: CodeGraph) {
@@ -60,6 +65,8 @@ function setGraph(g: CodeGraph) {
   else if (compare !== comparison?.mode) state.review = compare !== 'off' && index.hasChanges;
   firstGraph = false;
   comparison = g.comparison ?? null;
+  updatePrLink();
+  if (!$('prs').hidden) renderPrs();
   for (const id of state.scope) if (!index.nodes.has(id)) state.scope.delete(id);
   renderChanges();
   // A new graph from the IDE (a live edit) keeps the user's zoom; only the first one fits.
@@ -627,3 +634,90 @@ function comparisonText(): string {
   if (c.error) return ` · compare: ${c.error}`;
   return ` · ${c.label}${c.base ? ` @${c.base}` : ''} · ${c.files} changed file${c.files === 1 ? '' : 's'}`;
 }
+
+// ---------------------------------------------------------------- pull requests
+
+/** Opens or closes the list of open pull requests; opening asks the host for a fresh list. */
+function togglePrs(open: boolean = $('prs').hidden === true) {
+  $('prs').hidden = !open;
+  $('prs-button').classList.toggle('active', open);
+  if (!open) return;
+  if (host.kind !== 'browser') {
+    prs = { list: prs.list, checkingOut: prs.checkingOut };
+    host.send({ type: 'listPrs' });
+  }
+  renderPrs(true);
+}
+
+function renderPrs(loading = false) {
+  const el = $('prs');
+  const current = comparison?.pr?.number;
+  let body: string;
+  if (host.kind === 'browser' && !prs.list) body = '<div class="msg">Pull requests need the IDE (and the GitHub CLI).</div>';
+  else if (prs.error) body = `<div class="msg error">${esc(prs.error)}</div>`;
+  else if (!prs.list) body = '<div class="msg">Loading…</div>';
+  else if (!prs.list.length) body = '<div class="msg">No open pull requests.</div>';
+  else {
+    body = (loading ? '<div class="msg">Refreshing…</div>' : '') + prs.list.map((p) => {
+      const isCurrent = p.number === current;
+      const busy = prs.checkingOut === p.number;
+      const action = isCurrent
+        ? '<button disabled title="This pull request is checked out and on the map">On map</button>'
+        : `<button data-pr="${p.number}" ${prs.checkingOut ? 'disabled' : ''} title="Check out this pull request (gh pr checkout ${p.number}) and review it on the map">${busy ? 'Checking out…' : 'Review'}</button>`;
+      return `<div class="pr${isCurrent ? ' current' : ''}">
+        <div class="text">
+          <div class="title" title="${esc(p.title)}"><span class="num">#${p.number}</span>${esc(p.title)}${p.draft ? '<span class="draft">draft</span>' : ''}</div>
+          <div class="sub">${p.author ? `@${esc(p.author)} · ` : ''}${esc(p.headRef)} → ${esc(p.baseRef)}</div>
+        </div>${action}</div>`;
+    }).join('');
+  }
+  el.innerHTML = `<div class="head"><h3>Open pull requests</h3>
+    <button id="prs-reload" title="List again">⟳</button><button id="prs-close" title="Close (Esc)">✕</button></div>${body}`;
+}
+
+$('prs-button').addEventListener('click', () => togglePrs());
+$('prs').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.id === 'prs-close') togglePrs(false);
+  else if (t.id === 'prs-reload') togglePrs(true);
+  else if (t.dataset.pr) {
+    prs.checkingOut = Number(t.dataset.pr);
+    host.send({ type: 'checkoutPr', number: prs.checkingOut });
+    renderPrs();
+  }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('prs').hidden) togglePrs(false); });
+
+/** Shows a host outcome (e.g. of a checkout) in the footer for a few seconds. */
+function showNotice(text: string, error?: boolean) {
+  if (prs.checkingOut) {
+    prs.checkingOut = undefined;
+    if (error) prs.error = undefined;
+    if (!error) togglePrs(false);
+    else if (!$('prs').hidden) {
+      renderPrs();
+      $('prs').insertAdjacentHTML('beforeend', `<div class="msg error">${esc(text)}</div>`);
+    }
+  }
+  const el = $('notice');
+  el.textContent = text;
+  el.classList.toggle('error', !!error);
+  el.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { el.hidden = true; }, error ? 12000 : 5000);
+}
+
+/** The reviewed PR's title in the footer, linking to it on GitHub. */
+function updatePrLink() {
+  const link = $<HTMLAnchorElement>('pr-link');
+  const pr = comparison?.mode === 'pr' ? comparison.pr : undefined;
+  link.hidden = !pr;
+  if (!pr) return;
+  link.textContent = `“${pr.title}”${pr.author ? ` by @${pr.author}` : ''} ↗`;
+  link.title = pr.url ? `Open PR #${pr.number} on GitHub` : `PR #${pr.number}`;
+}
+$('pr-link').addEventListener('click', (e) => {
+  e.preventDefault();
+  const url = comparison?.pr?.url;
+  if (url) host.send({ type: 'openUrl', url });
+});

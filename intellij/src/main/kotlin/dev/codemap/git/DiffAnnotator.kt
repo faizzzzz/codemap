@@ -35,7 +35,7 @@ import java.util.BitSet
 class DiffAnnotator(private val project: Project, private val extractor: GraphExtractor) {
 
     fun annotate(graph: CodeGraph, snap: GitSnapshot): CodeGraph {
-        val comparison = Comparison(snap.mode.id, snap.label, snap.base?.take(8), 0, snap.error)
+        val comparison = Comparison(snap.mode.id, snap.label, snap.base?.take(8), 0, snap.error, pr = snap.pr)
         if (snap.mode == CompareMode.OFF || snap.error != null || snap.root == null) return graph.copy(comparison = comparison)
 
         val nodes = graph.nodes.associateBy { it.id }
@@ -48,6 +48,8 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
         }
         val rewrittenKeys = HashSet<String>()
         var files = 0
+        // Files whose only changes were outside every declaration (imports, the package line).
+        var outside = 0
 
         val psiManager = PsiManager.getInstance(project)
         val indicator = ProgressManager.getGlobalProgressIndicator() ?: DumbProgressIndicator.INSTANCE
@@ -68,7 +70,6 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
                 continue
             }
             if (fragments.isEmpty()) continue
-            files++
 
             // Blank lines added or removed between declarations are not changes worth reviewing.
             val blankCurrent = blankLines(current)
@@ -84,7 +85,10 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
             }
             addedLines.andNot(blankCurrent)
             deletedBaseLines.andNot(blankBase)
+            if (addedLines.isEmpty && deletedBaseLines.isEmpty) continue // only blank lines moved
+            files++
 
+            val marksBefore = diffs.size + ghosts.size + rewrittenKeys.size
             if (decls != null) {
                 val lines = LineIndex(current)
                 val spans = decls.map { Span(it.id, it.kind, lines.line(it.start), lines.line(maxOf(it.start, it.end - 1))) }
@@ -135,6 +139,14 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
                     ghosts[id] = GraphNode(id, Kinds.METHOD, b.name, classId, diff = "removed")
                 }
             }
+            // Only imports or the package line changed: that changes what the file's classes depend on,
+            // so mark its top-level classes modified rather than leave a changed file invisible on the map.
+            if (decls != null && diffs.size + ghosts.size + rewrittenKeys.size == marksBefore) {
+                val classes = decls.filter { it.kind != Kinds.METHOD }
+                val topLevel = classes.filter { c -> classes.none { o -> o !== c && o.start <= c.start && o.end >= c.end } }
+                topLevel.forEach { diffs[it.id] = "modified" }
+                if (topLevel.isNotEmpty()) outside++
+            }
         }
 
         // A method that reads as entirely new but whose namesake was deleted was moved or rewritten.
@@ -144,9 +156,9 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
         val edges = graph.edges.map { e ->
             if (diffs[e.source] == "added" || diffs[e.target] == "added") e.copy(diff = "added") else e
         }
-        val summary = "${snap.label} @${comparison.base}: $files files, " +
-            diffs.values.groupingBy { it }.eachCount().entries.sortedBy { it.key }.joinToString { "${it.value} ${it.key}" } +
-            ", ${ghosts.values.count { it.diff == "removed" }} removed"
+        val counts = diffs.values.groupingBy { it }.eachCount().entries.sortedBy { it.key }.map { "${it.value} ${it.key}" } +
+            "${ghosts.values.count { it.diff == "removed" }} removed" + "$outside import-only"
+        val summary = "${snap.label} @${comparison.base}: $files files, " + counts.joinToString()
         if (summary != lastSummary) {
             lastSummary = summary
             thisLogger().info("CodeMap comparison: $summary")

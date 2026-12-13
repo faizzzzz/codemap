@@ -150,3 +150,37 @@ main { flex: 1; position: relative; min-width: 0; }
 .tag { font-size: 9px; padding: 0 4px; border-radius: 3px; text-transform: uppercase; }
 .tag.entry { color: var(--entry); border: 1px solid var(--entry); }
 #inspector .note.removed { border-left: 3px dashed var(--removed); }
+
+/* ---------------------------------------------------------------- pull requests */
+#prs {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 5;
+  width: min(460px, calc(100% - 12px));
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  padding: 8px 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+#prs .head { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; }
+#prs .head h3 { margin: 0; font-size: 13px; flex: 1; }
+#prs .head button { padding: 0 6px; }
+#prs .msg { margin: 4px 12px; color: var(--muted); }
+#prs .msg.error { color: var(--removed); }
+#prs .pr { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+#prs .pr.current { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#prs .pr .text { flex: 1; min-width: 0; }
+#prs .pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prs .pr .num { color: var(--muted); margin-right: 4px; }
+#prs .pr .sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prs .pr .draft { font-size: 10px; border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; margin-left: 4px; }
+#prs .pr button { flex: none; }
+#pr-link { color: var(--accent); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+#pr-link:hover { text-decoration: underline; }
+#notice { color: var(--fg); }
+#notice.error { color: var(--removed); }
+#prs-button.active { background: var(--accent); border-color: var(--accent); color: #fff; }

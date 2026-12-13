@@ -32,7 +32,20 @@ export interface GraphEdge {
   diff?: DiffStatus;
 }
 
-export type CompareMode = 'off' | 'head' | 'branch';
+export type CompareMode = 'off' | 'head' | 'branch' | 'pr';
+
+/** A GitHub pull request, as the host's `gh` describes it. */
+export interface PullRequest {
+  number: number;
+  title: string;
+  url?: string;
+  author?: string;
+  /** Target branch. */
+  baseRef: string;
+  /** Source branch. */
+  headRef: string;
+  draft?: boolean;
+}
 
 /** What the diff marks are relative to. */
 export interface Comparison {
@@ -43,6 +56,8 @@ export interface Comparison {
   /** Changed Java/Kotlin files. */
   files: number;
   error?: string;
+  /** The pull request being reviewed, in `pr` mode. */
+  pr?: PullRequest;
 }
 
 export interface CodeGraph {
@@ -62,11 +77,17 @@ export interface Theme {
 export type HostMessage =
   | { type: 'graph'; graph: CodeGraph }
   | { type: 'focus'; nodeId: string }
-  | ({ type: 'theme' } & Theme);
+  | ({ type: 'theme' } & Theme)
+  | { type: 'prs'; prs: PullRequest[]; error?: string }
+  /** A one-off outcome to show the user, e.g. of a PR checkout. */
+  | { type: 'notice'; text: string; error?: boolean };
 
 /** UI → host. */
 export type UiMessage =
   | { type: 'ready' }
   | { type: 'navigate'; fileUrl: string; offset: number }
   | { type: 'refresh' }
-  | { type: 'compare'; mode: CompareMode };
+  | { type: 'compare'; mode: CompareMode }
+  | { type: 'listPrs' }
+  | { type: 'checkoutPr'; number: number }
+  | { type: 'openUrl'; url: string };

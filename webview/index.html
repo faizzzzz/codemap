@@ -23,14 +23,16 @@
           <option value="selected">On select</option>
         </select>
       </label>
-      <label class="toggle" title="What to mark as changed: nothing, uncommitted edits, or everything on this branch since it left the default branch">
+      <label class="toggle" title="What to mark as changed: nothing, uncommitted edits, everything on this branch since it left the default branch, or the checked-out pull request against its target branch">
         Compare
         <select id="compare">
           <option value="off">Off</option>
           <option value="head">Uncommitted</option>
           <option value="branch">Branch</option>
+          <option value="pr">Pull request</option>
         </select>
       </label>
+      <button id="prs-button" title="Open pull requests: pick one to check it out and review it on the map">PRs</button>
       <label class="toggle" title="Show only changes and what they affect up and down the call stack">
         <input type="checkbox" id="review" /> Review changes
       </label>
@@ -59,6 +61,7 @@
       <main>
         <div id="graph"></div>
         <div id="hint" hidden></div>
+        <div id="prs" hidden></div>
       </main>
       <aside id="side" hidden>
         <section id="inspector" hidden></section>
@@ -67,6 +70,8 @@
     </div>
     <footer>
       <span id="status">Waiting for the IDE…</span>
+      <a id="pr-link" href="#" hidden></a>
+      <span id="notice" hidden></span>
       <span class="spacer"></span>
       <span class="legend">
         <i class="sw added"></i>Added <i class="sw modified"></i>Modified <i class="sw removed"></i>Removed

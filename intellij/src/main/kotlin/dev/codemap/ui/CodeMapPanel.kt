@@ -3,6 +3,7 @@ package dev.codemap.ui
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -98,6 +99,18 @@ class CodeMapPanel(private val project: Project) : Disposable {
             "navigate" -> navigate(msg.str("fileUrl") ?: return, msg.get("offset")?.asInt ?: 0)
             "refresh" -> service.refresh()
             "compare" -> service.setCompareMode(CompareMode.of(msg.str("mode")))
+            "listPrs" -> background {
+                val list = service.pullRequests()
+                post(mapOf("type" to "prs", "prs" to list.prs, "error" to list.error))
+            }
+            "checkoutPr" -> {
+                val number = msg.get("number")?.takeIf { it.isJsonPrimitive }?.asInt ?: return
+                background {
+                    val error = service.checkoutPullRequest(number)
+                    post(mapOf("type" to "notice", "text" to (error ?: "Checked out PR #$number"), "error" to (error != null)))
+                }
+            }
+            "openUrl" -> msg.str("url")?.takeIf { it.startsWith("https://") }?.let(BrowserUtil::browse)
             else -> thisLogger().debug("Unknown CodeMap message: $raw")
         }
     }
@@ -107,6 +120,15 @@ class CodeMapPanel(private val project: Project) : Disposable {
             if (project.isDisposed) return@invokeLater
             val file = VirtualFileManager.getInstance().findFileByUrl(fileUrl) ?: return@invokeLater
             OpenFileDescriptor(project, file, offset).navigate(true)
+        }
+    }
+
+    private fun background(task: () -> Unit) = AppExecutorUtil.getAppExecutorService().execute {
+        try {
+            task()
+        } catch (e: Exception) {
+            thisLogger().warn("CodeMap request failed", e)
+            post(mapOf("type" to "notice", "text" to "Failed: ${e.message}", "error" to true))
         }
     }
 

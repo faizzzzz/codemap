@@ -2,13 +2,18 @@ package dev.codemap.service
 
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootEvent
 import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
@@ -16,10 +21,13 @@ import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.codemap.extract.GraphExtractor
+import dev.codemap.git.Cli
 import dev.codemap.git.CompareMode
 import dev.codemap.git.DiffAnnotator
 import dev.codemap.git.GitCompare
 import dev.codemap.git.GitSnapshot
+import dev.codemap.git.PrList
+import dev.codemap.git.PullRequests
 import dev.codemap.model.CodeGraph
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -72,9 +80,10 @@ class CodeMapService(private val project: Project) : Disposable {
         graph?.let(listener)
     }
 
-    /** Throws away the per-file cache and rebuilds everything. */
+    /** Throws away the per-file cache (and what GitHub said about the current PR) and rebuilds everything. */
     fun refresh() {
         extractor.clearCache()
+        PullRequests.forget()
         scheduleRebuild(0)
     }
 
@@ -82,6 +91,30 @@ class CodeMapService(private val project: Project) : Disposable {
         compareMode = mode
         PropertiesComponent.getInstance(project).setValue(COMPARE_KEY, mode.id)
         scheduleRebuild(0)
+    }
+
+    /** The git repository containing the project, or null. Blocking. */
+    fun repoRoot(): String? {
+        val dir = project.basePath ?: return null
+        return Cli.run(dir, 15_000, "git", "rev-parse", "--show-toplevel")?.takeIf { it.ok }?.stdout?.trim()
+    }
+
+    /** Open pull requests in the project's GitHub repository. Blocking. */
+    fun pullRequests(): PrList = repoRoot()?.let(PullRequests::list) ?: PrList(error = "Not a git repository")
+
+    /**
+     * Checks out pull request [number] and switches the map to review it. Blocking, off the EDT.
+     * Returns an error message, or null on success.
+     */
+    fun checkoutPullRequest(number: Int): String? {
+        val root = repoRoot() ?: return "Not a git repository"
+        // Unsaved edits would otherwise be invisible to git's "is the tree clean?" check.
+        ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.nonModal())
+        PullRequests.checkout(root, number)?.let { return it }
+        // git changed files behind the IDE's back: have the IDE reread them, which rebuilds the map.
+        LocalFileSystem.getInstance().refreshAndFindFileByPath(root)?.let { VfsUtil.markDirtyAndRefresh(true, true, true, it) }
+        setCompareMode(CompareMode.PR)
+        return null
     }
 
     private fun scheduleRebuild(delayMs: Int = DEBOUNCE_MS) {
