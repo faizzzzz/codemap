@@ -29,6 +29,7 @@ import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.UIUtil
 import dev.codemap.extract.Ids
+import dev.codemap.git.CompareMode
 import dev.codemap.model.CodeGraph
 import dev.codemap.service.CodeMapService
 import org.cef.browser.CefBrowser
@@ -96,6 +97,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
             }
             "navigate" -> navigate(msg.str("fileUrl") ?: return, msg.get("offset")?.asInt ?: 0)
             "refresh" -> service.refresh()
+            "compare" -> service.setCompareMode(CompareMode.of(msg.str("mode")))
             else -> thisLogger().debug("Unknown CodeMap message: $raw")
         }
     }

@@ -33,9 +33,7 @@ IntelliJ first, VS Code next. Both share one graph UI.
 - **Live:** the IntelliJ map rebuilds about 400 ms after you stop typing, re-reading only files that changed.
   When the nodes and edges are unchanged, positions stay put.
 - **Follow caret:** the declaration under the editor caret is highlighted on the map. Double-click a node to open it.
-
-The graph schema already carries `diff` (added/modified/removed) on nodes and edges.
-Until the git milestone lands, only the browser sample shows review data.
+- **Git comparison:** the **Compare** setting marks what changed against the merge-base with the default branch (**Branch**) or against HEAD (**Uncommitted**), unsaved edits included. Changed lines are mapped onto methods and classes (added / modified), and deleted methods appear as removed "ghost" boxes. Calls removed from modified code are not detected yet.
 
 ## Develop
 
@@ -56,7 +54,7 @@ That starts a sandbox IntelliJ IDEA with the plugin installed. Open a Java or Ko
 ## Roadmap
 
 1. ✅ Static map, three levels, review UI, live updates, follow caret.
-2. **Git comparison:** working tree / branch vs. merge-base with `main`. Build the graph at both revisions and diff nodes (by method body hash) and edges. This fills in `diff`.
+2. ✅ **Git comparison:** branch or uncommitted changes marked on the map. Next: removed calls (resolve calls at the base revision).
 3. **Pull requests:** fetch the PR ref (`refs/pull/N/head`) and review it on the map. Show review comments on nodes.
 4. Debugger overlay: highlight the live call stack on the map.
 5. VS Code extension on the same `webview/`.

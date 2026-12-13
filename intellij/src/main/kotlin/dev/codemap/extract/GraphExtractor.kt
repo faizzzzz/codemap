@@ -30,12 +30,15 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class GraphExtractor(private val project: Project) {
 
-    private class FileGraph(val stamp: Long, val nodes: List<GraphNode>, val edges: Map<EdgeKey, Int>)
+    private class FileGraph(val stamp: Long, val nodes: List<GraphNode>, val edges: Map<EdgeKey, Int>, val decls: List<Decl>)
     private data class EdgeKey(val kind: String, val source: String, val target: String)
 
     private val cache = ConcurrentHashMap<String, FileGraph>()
 
     fun clearCache() = cache.clear()
+
+    /** Where each class and method of the file sits (text offsets), from the last extraction; null if the file is not mapped. */
+    fun declarations(fileUrl: String): List<Decl>? = cache[fileUrl]?.decls
 
     /** Call inside a read action, in smart mode. */
     fun extract(): CodeGraph {
@@ -79,8 +82,9 @@ class GraphExtractor(private val project: Project) {
     }
 
     private fun extractFile(vf: VirtualFile, psiFile: PsiFile, stamp: Long): FileGraph {
-        val uFile = psiFile.toUElementOfType<UFile>() ?: return FileGraph(stamp, emptyList(), emptyMap())
+        val uFile = psiFile.toUElementOfType<UFile>() ?: return FileGraph(stamp, emptyList(), emptyMap(), emptyList())
         val nodes = ArrayList<GraphNode>()
+        val decls = ArrayList<Decl>()
         val edges = HashMap<EdgeKey, Int>()
         val language = psiFile.language.displayName
         val pkgName = uFile.packageName
@@ -94,6 +98,9 @@ class GraphExtractor(private val project: Project) {
             val psi = uClass.javaPsi
             val classId = Ids.cls(psi) ?: return // anonymous and local classes are folded into their method
             nodes += GraphNode(classId, classKind(psi), psi.name ?: classId, pkgId, vf.url, offsetOf(uClass), language, annotationsOf(uClass))
+            // A Kotlin file facade spans the whole file (imports included), so it gets no span of its own.
+            val classSource = uClass.sourcePsi
+            if (classSource != null && classSource !is PsiFile) decls += Decl(classId, Kinds.CLASS, classSource.textRange.startOffset, classSource.textRange.endOffset)
 
             psi.superClass?.let(Ids::cls)?.let { addEdge(Kinds.EXTENDS, classId, it) }
             val interfaceEdge = if (psi.isInterface) Kinds.EXTENDS else Kinds.IMPLEMENTS
@@ -103,6 +110,9 @@ class GraphExtractor(private val project: Project) {
                 if (!isSourceMethod(uMethod)) continue
                 val methodId = Ids.method(uMethod.javaPsi) ?: continue
                 nodes += GraphNode(methodId, Kinds.METHOD, uMethod.name, classId, vf.url, offsetOf(uMethod), language, annotationsOf(uMethod))
+                // A Kotlin primary constructor can map to the whole class; it is covered by the class span.
+                val methodSource = uMethod.sourcePsi
+                if (methodSource != null && methodSource != classSource) decls += Decl(methodId, Kinds.METHOD, methodSource.textRange.startOffset, methodSource.textRange.endOffset)
                 uMethod.accept(CallCollector { target -> addEdge(Kinds.CALLS, methodId, target) })
                 // Lets the UI follow a call to an interface/base method into its implementations.
                 uMethod.javaPsi.findSuperMethods().forEach { sup -> Ids.method(sup)?.let { addEdge(Kinds.OVERRIDES, methodId, it) } }
@@ -111,7 +121,7 @@ class GraphExtractor(private val project: Project) {
         }
 
         uFile.classes.forEach(::visitClass)
-        return FileGraph(stamp, nodes, edges)
+        return FileGraph(stamp, nodes, edges, decls)
     }
 
     /** Records every call and method reference inside a method body, lambdas included. */
@@ -166,3 +176,6 @@ class GraphExtractor(private val project: Project) {
                 .ifEmpty { null }
     }
 }
+
+/** A declaration's span in its file, used to map changed lines onto graph nodes. */
+data class Decl(val id: String, val kind: String, val start: Int, val end: Int)

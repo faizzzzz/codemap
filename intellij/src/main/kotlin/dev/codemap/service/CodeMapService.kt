@@ -1,34 +1,50 @@
 package dev.codemap.service
 
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootEvent
 import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.codemap.extract.GraphExtractor
+import dev.codemap.git.CompareMode
+import dev.codemap.git.DiffAnnotator
+import dev.codemap.git.GitCompare
+import dev.codemap.git.GitSnapshot
 import dev.codemap.model.CodeGraph
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Owns the project's code graph and keeps it current: any PSI change schedules
- * a debounced rebuild, which re-extracts only the files that changed.
+ * Owns the project's code graph and keeps it current: any PSI change schedules a debounced
+ * rebuild, which re-extracts only the files that changed and marks what differs from the
+ * chosen git base (see [CompareMode]).
  */
 @Service(Service.Level.PROJECT)
 class CodeMapService(private val project: Project) : Disposable {
 
     private val extractor = GraphExtractor(project)
+    private val git = GitCompare(project)
+    private val annotator = DiffAnnotator(project, extractor)
     private val alarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
     private val listeners = CopyOnWriteArrayList<(CodeGraph) -> Unit>()
     private val started = AtomicBoolean(false)
 
     @Volatile
     var graph: CodeGraph? = null
+        private set
+
+    @Volatile
+    var compareMode: CompareMode = CompareMode.of(PropertiesComponent.getInstance(project).getValue(COMPARE_KEY))
         private set
 
     /** Starts watching the project. Safe to call more than once. */
@@ -39,6 +55,12 @@ class CodeMapService(private val project: Project) : Disposable {
         // Source folders appear or change when a Maven/Gradle import finishes.
         bus.subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
             override fun rootsChanged(event: ModuleRootEvent) = scheduleRebuild()
+        })
+        // Commits, checkouts, resets and fetches touch .git without necessarily changing any source file.
+        bus.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+            override fun after(events: List<VFileEvent>) {
+                if (compareMode != CompareMode.OFF && events.any { isGitState(it.path) }) scheduleRebuild()
+            }
         })
         scheduleRebuild(0)
     }
@@ -56,14 +78,28 @@ class CodeMapService(private val project: Project) : Disposable {
         scheduleRebuild(0)
     }
 
+    fun setCompareMode(mode: CompareMode) {
+        compareMode = mode
+        PropertiesComponent.getInstance(project).setValue(COMPARE_KEY, mode.id)
+        scheduleRebuild(0)
+    }
+
     private fun scheduleRebuild(delayMs: Int = DEBOUNCE_MS) {
         if (alarm.isDisposed) return
         alarm.cancelAllRequests()
         alarm.addRequest(::rebuild, delayMs)
     }
 
+    /** Runs on the alarm's pooled thread: git first (it blocks, so outside any read action), then PSI. */
     private fun rebuild() {
-        ReadAction.nonBlocking<CodeGraph> { extractor.extract() }
+        val mode = compareMode
+        val snapshot = try {
+            git.snapshot(mode)
+        } catch (e: Exception) {
+            thisLogger().warn("CodeMap git comparison failed", e)
+            GitSnapshot(mode, error = "git failed: ${e.message}")
+        }
+        ReadAction.nonBlocking<CodeGraph> { annotator.annotate(extractor.extract(), snapshot) }
             .inSmartMode(project)          // waits for indexing to finish
             .coalesceBy(this)              // a newer rebuild cancels an older one
             .expireWith(this)
@@ -78,5 +114,13 @@ class CodeMapService(private val project: Project) : Disposable {
 
     private companion object {
         const val DEBOUNCE_MS = 400
+        const val COMPARE_KEY = "codemap.compare"
+
+        fun isGitState(path: String): Boolean {
+            val i = path.indexOf("/.git/")
+            if (i < 0) return false
+            val rest = path.substring(i + 6)
+            return rest == "HEAD" || rest == "index" || rest == "ORIG_HEAD" || rest == "FETCH_HEAD" || rest.startsWith("refs/")
+        }
     }
 }

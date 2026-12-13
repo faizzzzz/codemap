@@ -135,5 +135,5 @@ export function sampleGraph(): CodeGraph {
   edge('implements', stripe, gateway);
   edge('implements', percentRule, rule, 'added');
 
-  return { nodes, edges, generatedAt: Date.now() };
+  return { nodes, edges, generatedAt: Date.now(), comparison: { mode: 'branch', label: 'changes since main', base: '3f2a9c1e', files: 7 } };
 }

@@ -149,3 +149,4 @@ main { flex: 1; position: relative; min-width: 0; }
 .ann { color: var(--muted); font-size: 11px; }
 .tag { font-size: 9px; padding: 0 4px; border-radius: 3px; text-transform: uppercase; }
 .tag.entry { color: var(--entry); border: 1px solid var(--entry); }
+#inspector .note.removed { border-left: 3px dashed var(--removed); }

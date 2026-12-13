@@ -32,10 +32,24 @@ export interface GraphEdge {
   diff?: DiffStatus;
 }
 
+export type CompareMode = 'off' | 'head' | 'branch';
+
+/** What the diff marks are relative to. */
+export interface Comparison {
+  mode: CompareMode;
+  label: string;
+  /** Abbreviated base commit. */
+  base?: string;
+  /** Changed Java/Kotlin files. */
+  files: number;
+  error?: string;
+}
+
 export interface CodeGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
   generatedAt: number;
+  comparison?: Comparison;
 }
 
 export interface Theme {
@@ -54,4 +68,5 @@ export type HostMessage =
 export type UiMessage =
   | { type: 'ready' }
   | { type: 'navigate'; fileUrl: string; offset: number }
-  | { type: 'refresh' };
+  | { type: 'refresh' }
+  | { type: 'compare'; mode: CompareMode };

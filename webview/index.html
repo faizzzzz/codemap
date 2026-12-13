@@ -23,6 +23,14 @@
           <option value="selected">On select</option>
         </select>
       </label>
+      <label class="toggle" title="What to mark as changed: nothing, uncommitted edits, or everything on this branch since it left the default branch">
+        Compare
+        <select id="compare">
+          <option value="off">Off</option>
+          <option value="head">Uncommitted</option>
+          <option value="branch">Branch</option>
+        </select>
+      </label>
       <label class="toggle" title="Show only changes and what they affect up and down the call stack">
         <input type="checkbox" id="review" /> Review changes
       </label>

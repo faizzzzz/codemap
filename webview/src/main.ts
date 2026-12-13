@@ -5,7 +5,7 @@ import './styles.css';
 import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
-import type { CodeGraph, GraphNode, HostMessage, Theme } from './model';
+import type { CodeGraph, Comparison, CompareMode, GraphNode, HostMessage, Theme } from './model';
 
 cytoscape.use(elk);
 
@@ -16,6 +16,8 @@ let theme: Theme = { dark: matchMedia('(prefers-color-scheme: dark)').matches };
 let index: GraphIndex | null = null;
 let signature = '';
 let firstGraph = true;
+/** The git comparison the current graph's diff marks are relative to. */
+let comparison: Comparison | null = null;
 let selectedId: string | null = null;
 /** What the inspector shows; usually the selection, but can be a method inside a selected class. */
 let inspectedId: string | null = null;
@@ -51,11 +53,13 @@ function onHostMessage(m: HostMessage) {
 function setGraph(g: CodeGraph) {
   index = new GraphIndex(g);
   generatedAt = g.generatedAt;
-  // Open straight into review when the first graph already carries changes.
-  if (firstGraph) {
-    firstGraph = false;
-    state.review = index.hasChanges;
-  }
+  // Open straight into review when the first graph already carries changes, and follow the
+  // Compare setting when it changes; live edits afterwards leave the user's choice alone.
+  const compare = g.comparison?.mode;
+  if (firstGraph) state.review = index.hasChanges;
+  else if (compare !== comparison?.mode) state.review = compare !== 'off' && index.hasChanges;
+  firstGraph = false;
+  comparison = g.comparison ?? null;
   for (const id of state.scope) if (!index.nodes.has(id)) state.scope.delete(id);
   renderChanges();
   // A new graph from the IDE (a live edit) keeps the user's zoom; only the first one fits.
@@ -414,6 +418,9 @@ function renderInspector() {
     n.fileUrl ? `<a data-act="open" data-id="${esc(n.id)}">Open source</a>` : '',
   ].filter(Boolean);
   if (meta.length) html += `<p class="meta">${meta.join(' · ')}</p>`;
+  if (n.diff === 'removed' && !n.fileUrl) {
+    html += '<p class="note removed">Removed since the base revision: it is no longer in the code.</p>';
+  }
   if (ix.isEntry(n.id)) {
     html += `<p class="note">Entry point: nothing in this project calls it, so the framework or runtime most likely does${
       n.annotations?.length ? ` (${esc(annotationText(n))})` : ''}.</p>`;
@@ -514,6 +521,10 @@ function syncControls() {
   $<HTMLInputElement>('show-methods').checked = state.showMethods;
   $<HTMLInputElement>('show-methods').disabled = state.level !== 'classes';
   $<HTMLSelectElement>('edges').value = edgeMode;
+  const compareSelect = $<HTMLSelectElement>('compare');
+  compareSelect.value = comparison?.mode ?? 'off';
+  compareSelect.disabled = host.kind === 'browser';
+  compareSelect.title = host.kind === 'browser' ? 'Comparing needs the IDE' : compareSelect.title;
   $<HTMLButtonElement>('drill').disabled = state.level === 'methods';
   $<HTMLButtonElement>('up').disabled = state.level === 'packages';
 
@@ -529,13 +540,17 @@ function syncControls() {
 function updateStatus(extra?: string) {
   const nodes = cy.nodes().filter((n) => !n.isParent()).length;
   const time = generatedAt ? new Date(generatedAt).toLocaleTimeString() : '–';
-  $('status').textContent = extra ?? `${nodes} nodes · ${cy.edges().length} edges · updated ${time}`;
+  $('status').textContent = extra ?? `${nodes} nodes · ${cy.edges().length} edges · updated ${time}${comparisonText()}`;
 }
 
 document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => setLevel(b.dataset.level as Level)));
 $('review').addEventListener('change', (e) => { state.review = (e.target as HTMLInputElement).checked; render(); });
 $('show-methods').addEventListener('change', (e) => { state.showMethods = (e.target as HTMLInputElement).checked; render(); });
+$('compare').addEventListener('change', (e) => {
+  host.send({ type: 'compare', mode: (e.target as HTMLSelectElement).value as CompareMode });
+  $('status').textContent = 'Comparing…';
+});
 $('edges').addEventListener('change', (e) => {
   edgeMode = (e.target as HTMLSelectElement).value as EdgeMode;
   try { localStorage.setItem('codemap.edges', edgeMode); } catch { /* storage may be unavailable */ }
@@ -603,4 +618,12 @@ function readEdgeMode(): EdgeMode {
     if (saved === 'all' || saved === 'faint' || saved === 'selected') return saved;
   } catch { /* storage may be unavailable */ }
   return 'faint';
+}
+
+/** " · changes since main @1a2b3c4d · 3 files", or the reason comparing failed. */
+function comparisonText(): string {
+  const c = comparison;
+  if (!c || c.mode === 'off') return '';
+  if (c.error) return ` · compare: ${c.error}`;
+  return ` · ${c.label}${c.base ? ` @${c.base}` : ''} · ${c.files} changed file${c.files === 1 ? '' : 's'}`;
 }

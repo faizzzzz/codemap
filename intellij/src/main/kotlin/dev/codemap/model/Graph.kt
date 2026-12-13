@@ -44,8 +44,21 @@ data class GraphEdge(
     }
 }
 
+/** What the diff marks on the graph are relative to. */
+data class Comparison(
+    /** "off" | "head" | "branch" */
+    val mode: String,
+    val label: String = "",
+    /** Abbreviated base commit. */
+    val base: String? = null,
+    /** Changed Java/Kotlin files. */
+    val files: Int = 0,
+    val error: String? = null,
+)
+
 data class CodeGraph(
     val nodes: List<GraphNode>,
     val edges: List<GraphEdge>,
     val generatedAt: Long,
+    val comparison: Comparison? = null,
 )
