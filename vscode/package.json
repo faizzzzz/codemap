@@ -1,0 +1,80 @@
+{
+  "name": "codemap",
+  "displayName": "CodeMap",
+  "description": "A live architecture map of your code, built for reviewing changes: packages, classes and call graphs instead of lines.",
+  "publisher": "codemap",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "main": "./out/vscode/src/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "CodeMap runs git in the workspace, and needs language support that Restricted Mode turns off."
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "codemap.open",
+        "title": "Open Map",
+        "category": "CodeMap",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "codemap.refresh",
+        "title": "Rebuild Map",
+        "category": "CodeMap"
+      }
+    ],
+    "configuration": {
+      "title": "CodeMap",
+      "properties": {
+        "codemap.include": {
+          "type": "string",
+          "default": "**/*.{java,kt,ts,tsx,js,jsx,mjs,py,go,cs}",
+          "description": "Source files to put on the map (a glob, relative to the workspace folder)."
+        },
+        "codemap.exclude": {
+          "type": "string",
+          "default": "**/{node_modules,dist,build,out,target,bin,obj,.git,.gradle,.idea,.venv,venv,__pycache__,media}/**",
+          "description": "Files to leave off the map."
+        },
+        "codemap.compare": {
+          "type": "string",
+          "enum": ["off", "head", "branch"],
+          "enumDescriptions": ["No comparison", "Uncommitted changes (against HEAD)", "Everything on this branch since it left the default branch"],
+          "default": "off",
+          "description": "What the map marks as changed when it first opens in a workspace. The Compare menu on the map changes it per workspace."
+        },
+        "codemap.maxFiles": {
+          "type": "number",
+          "default": 3000,
+          "description": "At most this many files are read."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build:webview": "npm --prefix ../webview run build -- --outDir ../vscode/media --emptyOutDir",
+    "compile": "tsc -p .",
+    "build": "npm run build:webview && npm run compile",
+    "watch": "tsc -p . --watch"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^7.0.2"
+  }
+}

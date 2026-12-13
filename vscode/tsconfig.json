@@ -1,0 +1,17 @@
+{
+  // The message protocol is shared with the web UI: src/ imports types from ../webview/src/model.ts,
+  // so the root is the repository and the entry point compiles to out/vscode/src/extension.js.
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node", "vscode"],
+    "rootDir": "..",
+    "outDir": "out",
+    "strict": true,
+    "sourceMap": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true
+  },
+  "include": ["src/**/*.ts", "../webview/src/model.ts"]
+}

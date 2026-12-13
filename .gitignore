@@ -11,3 +11,6 @@ out/
 
 # Editor/tool backup files
 *.bak
+
+# VS Code extension: built copy of the web UI
+vscode/media/
