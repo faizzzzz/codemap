@@ -19,6 +19,7 @@ export interface Palette {
   up: string;
   down: string;
   entry: string;
+  stack: string;
 }
 
 export function palette(t: Theme): Palette {
@@ -28,14 +29,14 @@ export function palette(t: Theme): Palette {
         container: '#2b2d30', containerBorder: '#4e5157',
         cls: '#2d3f57', iface: '#2f4434', enm: '#4a3f2c', method: '#393b40', edge: '#7a7e85',
         accent: '#548af7', added: '#5fb865', modified: '#e0a845', removed: '#e06c6c',
-        up: '#4fb3e8', down: '#b18cf0', entry: '#3fc1b0',
+        up: '#4fb3e8', down: '#b18cf0', entry: '#3fc1b0', stack: '#f2709c',
       }
     : {
         bg: t.background || '#ffffff', fg: t.foreground || '#1e1f22', muted: '#6c707e',
         container: '#f2f3f5', containerBorder: '#c9ccd6',
         cls: '#dde8fb', iface: '#dff1df', enm: '#f6ead3', method: '#eceef2', edge: '#8c909c',
         accent: '#3574f0', added: '#2f9e44', modified: '#c27d0e', removed: '#d63c3c',
-        up: '#1a8fcc', down: '#7c4dd6', entry: '#12968a',
+        up: '#1a8fcc', down: '#7c4dd6', entry: '#12968a', stack: '#d6336c',
       };
 }
 
@@ -100,6 +101,15 @@ export function stylesheet(t: Theme, edgeMode: EdgeMode = 'faint'): StylesheetJs
     { selector: 'node:selected', style: { 'border-color': p.accent, 'border-width': 3 } },
     { selector: 'node.match', style: { 'underlay-color': p.accent, 'underlay-opacity': 0.25, 'underlay-padding': 5 } },
     { selector: 'node.caret', style: { 'underlay-color': p.accent, 'underlay-opacity': 0.35, 'underlay-padding': 4 } },
+
+    // The paused debugger's call stack, drawn over everything else.
+    { selector: 'node.stack', style: { 'underlay-color': p.stack, 'underlay-opacity': 0.3, 'underlay-padding': 5, opacity: 1 } },
+    { selector: 'node.stack-top', style: { 'underlay-opacity': 0.65, 'underlay-padding': 7, 'border-color': p.stack, 'border-width': 3 } },
+    {
+      selector: 'edge.stack-edge',
+      style: { display: 'element', 'line-color': p.stack, 'target-arrow-color': p.stack, width: 3, opacity: 1, 'z-index': 20 },
+    },
+    { selector: 'edge.stack-link', style: { 'line-style': 'dashed' } },
   ];
 }
 

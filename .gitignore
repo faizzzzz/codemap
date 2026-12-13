@@ -8,3 +8,6 @@ build/
 *.iml
 out/
 .claude/settings.local.json
+
+# Editor/tool backup files
+*.bak

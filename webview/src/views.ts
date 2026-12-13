@@ -13,6 +13,8 @@ export interface ViewState {
   depth: number;
   /** Classes view: draw each class as a box holding its methods, with method-level calls. */
   showMethods: boolean;
+  /** Methods on the paused debugger's call stack: always drawn, whatever the view. */
+  stack: string[];
 }
 
 export interface View {
@@ -170,7 +172,7 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
 
   if (st.level === 'packages') {
     for (const id of ofKind((n) => n.kind === 'package')) visible.set(id, 'core');
-    return emit(ix, st.level, visible);
+    return emit(st, ix, st.level, visible);
   }
 
   if (st.level === 'classes') {
@@ -183,11 +185,11 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
         else visible.set(c.id, 'core');
       }
       if (st.scope.size) addContext(ix, 'methods', visible);
-      return emit(ix, 'methods', visible, true);
+      return emit(st, ix, 'methods', visible, true);
     }
     classes.forEach((c) => visible.set(c.id, 'core'));
     if (st.scope.size) addContext(ix, 'classes', visible);
-    const view = emit(ix, st.level, visible);
+    const view = emit(st, ix, st.level, visible);
     if (st.showMethods) {
       view.hint = 'Too many methods to draw inside classes. Select a package and press Enter to see its classes with their methods.';
     }
@@ -204,7 +206,7 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
   }
   for (const id of methods) visible.set(id, 'core');
   if (st.scope.size) addContext(ix, 'methods', visible);
-  return emit(ix, st.level, visible);
+  return emit(st, ix, st.level, visible);
 }
 
 function reviewView(ix: GraphIndex, st: ViewState): View {
@@ -230,7 +232,7 @@ function reviewView(ix: GraphIndex, st: ViewState): View {
     const rep = ix.repAt(level, n.id);
     if (rep) visible.set(rep, 'changed');
   }
-  const view = emit(ix, level, visible, st.level === 'classes');
+  const view = emit(st, ix, level, visible, st.level === 'classes');
   if (level === 'methods' && visible.size > METHOD_LIMIT) {
     view.hint = `${visible.size} methods in the impact set. Lower the depth, or review at the Classes level first.`;
   }
@@ -251,9 +253,14 @@ function addContext(ix: GraphIndex, level: Level, visible: Map<string, Role>) {
 }
 
 /** Turns the chosen nodes into Cytoscape elements: containers, nodes and rolled-up edges. */
-function emit(ix: GraphIndex, level: Level, visible: Map<string, Role>, inheritance = false): View {
+function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, Role>, inheritance = false): View {
   const elements: ElementDefinition[] = [];
   const containers = new Set<string>();
+  // The debugger's call stack is drawn even when the view would leave it out (scope, review).
+  for (const id of st.stack) {
+    const rep = ix.repAt(level, id);
+    if (rep && !visible.has(rep)) visible.set(rep, 'context');
+  }
 
   // Nesting: Classes view = package ⊃ class; Methods view = package ⊃ class ⊃ method.
   const parentOf = (n: GraphNode, isContainer: boolean): string | undefined => {

@@ -73,6 +73,24 @@ export interface Theme {
   foreground?: string;
 }
 
+/** One frame of the paused thread. `nodeId` is the method on the map, absent for library or JDK code. */
+export interface StackFrame {
+  label: string;
+  nodeId?: string;
+  fileUrl?: string;
+  offset?: number;
+  line?: number;
+}
+
+/** The paused debugger's call stack, innermost frame first. */
+export interface DebugStack {
+  thread: string;
+  frames: StackFrame[];
+  /** Index of the frame selected in the debugger. */
+  current: number;
+  session: string;
+}
+
 /** Host → UI. */
 export type HostMessage =
   | { type: 'graph'; graph: CodeGraph }
@@ -80,7 +98,9 @@ export type HostMessage =
   | ({ type: 'theme' } & Theme)
   | { type: 'prs'; prs: PullRequest[]; error?: string }
   /** A one-off outcome to show the user, e.g. of a PR checkout. */
-  | { type: 'notice'; text: string; error?: boolean };
+  | { type: 'notice'; text: string; error?: boolean }
+  /** The debugger paused (a stack) or resumed (no stack). */
+  | { type: 'stack'; stack?: DebugStack | null };
 
 /** UI → host. */
 export type UiMessage =
@@ -90,4 +110,6 @@ export type UiMessage =
   | { type: 'compare'; mode: CompareMode }
   | { type: 'listPrs' }
   | { type: 'checkoutPr'; number: number }
-  | { type: 'openUrl'; url: string };
+  | { type: 'openUrl'; url: string }
+  /** A script error in the page, for the host's log. */
+  | { type: 'log'; text: string };

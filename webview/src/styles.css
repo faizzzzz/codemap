@@ -11,6 +11,7 @@
   --up: #1a8fcc;
   --down: #7c4dd6;
   --entry: #12968a;
+  --stack: #d6336c;
   color-scheme: light;
 }
 :root.dark { color-scheme: dark; }
@@ -116,6 +117,7 @@ main { flex: 1; position: relative; min-width: 0; }
 .sw.up { border-color: var(--up); }
 .sw.down { border-color: var(--down); }
 .sw.entry { border-color: var(--entry); border-style: double; border-width: 3px; }
+.sw.stack { border-color: var(--stack); background: color-mix(in srgb, var(--stack) 35%, transparent); }
 
 /* ---------------------------------------------------------------- side bar */
 #side {
@@ -184,3 +186,13 @@ main { flex: 1; position: relative; min-width: 0; }
 #notice { color: var(--fg); }
 #notice.error { color: var(--removed); }
 #prs-button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------------------------------------------------------------- debugger call stack */
+#stack h3 { margin: 0 12px 4px; font-size: 13px; color: var(--stack); }
+#stack .summary { margin: 0 12px 6px; color: var(--muted); }
+#stack .frame { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+#stack .frame .arrow { flex: 0 0 12px; color: var(--stack); }
+#stack .frame .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#stack .frame.current { font-weight: 600; }
+#stack .frame.lib { color: var(--muted); }
+#stack div.frame.lib:not(.item) { padding: 1px 12px 1px 24px; font-style: italic; }

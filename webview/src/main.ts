@@ -1,11 +1,11 @@
 import cytoscape from 'cytoscape';
-import type { Core, LayoutOptions, NodeSingular } from 'cytoscape';
+import type { Core, EdgeSingular, ElementDefinition, LayoutOptions, NodeSingular } from 'cytoscape';
 import elk from 'cytoscape-elk';
 import './styles.css';
 import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
-import type { CodeGraph, Comparison, CompareMode, GraphNode, HostMessage, PullRequest, Theme } from './model';
+import type { CodeGraph, Comparison, CompareMode, DebugStack, GraphNode, HostMessage, PullRequest, Theme } from './model';
 
 cytoscape.use(elk);
 
@@ -26,7 +26,9 @@ let edgeMode: EdgeMode = readEdgeMode();
 /** Open pull requests, once the host has listed them; `checkingOut` is the PR being checked out. */
 let prs: { list: PullRequest[] | null; error?: string; checkingOut?: number } = { list: null };
 let noticeTimer = 0;
-const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true };
+/** The paused debugger's call stack, or null while the program runs (or no debugger is attached). */
+let debugStack: DebugStack | null = null;
+const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [] };
 
 const cy: Core = cytoscape({
   container: $('graph'),
@@ -53,6 +55,7 @@ function onHostMessage(m: HostMessage) {
   else if (m.type === 'focus') focusFromEditor(m.nodeId);
   else if (m.type === 'prs') { prs = { list: m.prs, error: m.error }; renderPrs(); }
   else if (m.type === 'notice') showNotice(m.text, m.error);
+  else if (m.type === 'stack') setStack(m.stack ?? null);
 }
 
 function setGraph(g: CodeGraph) {
@@ -83,6 +86,7 @@ function setGraph(g: CodeGraph) {
 function render(forceLayout = false, keepView = false) {
   if (!index) return;
   syncControls();
+  state.stack = stackMethods();
   const view = buildView(index, state);
   if (!index.graph.nodes.length) {
     view.hint =
@@ -113,6 +117,7 @@ function render(forceLayout = false, keepView = false) {
     runLayout(anchor);
   }
   highlight(selectedId, inspectedId); // also refreshes the side panels
+  applyStack();
   updateStatus();
 }
 
@@ -189,7 +194,7 @@ function applyTheme(t: Theme) {
   const root = document.documentElement.style;
   const vars: Record<string, string> = {
     bg: p.bg, fg: p.fg, muted: p.muted, border: p.containerBorder, panel: p.container,
-    accent: p.accent, added: p.added, modified: p.modified, removed: p.removed, up: p.up, down: p.down, entry: p.entry,
+    accent: p.accent, added: p.added, modified: p.modified, removed: p.removed, up: p.up, down: p.down, entry: p.entry, stack: p.stack,
   };
   for (const [k, v] of Object.entries(vars)) root.setProperty(`--${k}`, v);
   document.documentElement.classList.toggle('dark', t.dark);
@@ -465,7 +470,7 @@ function renderInspector() {
 /** Shows the side bar when either panel has content; the map canvas must be resized when it toggles. */
 function updateSide() {
   const side = $('side');
-  const hide = $('inspector').hidden && $('changes').hidden;
+  const hide = $('inspector').hidden && $('changes').hidden && $('stack').hidden;
   if (side.hidden !== hide) {
     side.hidden = hide;
     cy.resize();
@@ -514,6 +519,9 @@ $('side').addEventListener('click', (e) => {
 });
 $('side').addEventListener('dblclick', (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('.ref, .item');
+  // A stack frame opens at the line it is paused on, not at the start of the method.
+  const frame = el?.dataset.frame !== undefined ? debugStack?.frames[Number(el.dataset.frame)] : undefined;
+  if (frame?.fileUrl && host.kind !== 'browser') return host.send({ type: 'navigate', fileUrl: frame.fileUrl, offset: frame.offset ?? 0 });
   if (el?.dataset.id && index) navigate(index.nodes.get(el.dataset.id));
 });
 
@@ -721,3 +729,97 @@ $('pr-link').addEventListener('click', (e) => {
   const url = comparison?.pr?.url;
   if (url) host.send({ type: 'openUrl', url });
 });
+
+// ---------------------------------------------------------------- debugger call stack
+
+/** Stack methods that are on the map (library and JDK frames are not). */
+function stackMethods(): string[] {
+  if (!debugStack || !index) return [];
+  return debugStack.frames.map((f) => f.nodeId).filter((id): id is string => !!id && index!.nodes.has(id));
+}
+
+function setStack(s: DebugStack | null) {
+  const before = debugStack;
+  debugStack = s;
+  if (!index) return;
+  // Stepping inside one method changes nothing on the map: skip the redraw.
+  const ids = stackMethods();
+  if (ids.join('|') !== state.stack.join('|')) render(false, true);
+  else applyStack();
+  renderStack();
+  // Bring the frame the debugger is on into view when it moves.
+  const cur = currentFrameRep();
+  const prevCur = before ? before.frames[before.current]?.nodeId : undefined;
+  if (cur && s?.frames[s.current]?.nodeId !== prevCur) centerOn(cur, true);
+}
+
+/** The map node standing for the debugger's selected frame (or the innermost project frame). */
+function currentFrameRep(): string | undefined {
+  if (!debugStack || !index) return undefined;
+  const level = drawLevel(index, state);
+  const known = (id?: string) => (id && index!.nodes.has(id) ? index!.repAt(level, id) : undefined);
+  return known(debugStack.frames[debugStack.current]?.nodeId) ?? debugStack.frames.map((f) => known(f.nodeId)).find(Boolean);
+}
+
+/**
+ * Outlines the stack's nodes and joins them caller → callee. A call the map already draws is
+ * highlighted; one it doesn't know (through a lambda, a library or reflection) gets a dashed link.
+ */
+function applyStack() {
+  cy.remove(cy.$('.stack-link'));
+  cy.$('.stack, .stack-top, .stack-edge').removeClass('stack stack-top stack-edge');
+  if (!debugStack || !index) return;
+  const ix = index;
+  const level = drawLevel(ix, state);
+  const reps = debugStack.frames.map((f) => (f.nodeId && ix.nodes.has(f.nodeId) ? ix.repAt(level, f.nodeId) : undefined));
+  const drawn = new Map<string, EdgeSingular>();
+  cy.edges().forEach((e) => { drawn.set(`${e.source().id()}->${e.target().id()}`, e); });
+  const links: ElementDefinition[] = [];
+  let callee: string | undefined;
+  for (const rep of reps) {
+    if (!rep || cy.getElementById(rep).empty()) continue;
+    cy.getElementById(rep).addClass('stack');
+    if (callee && rep !== callee) {
+      const key = `${rep}->${callee}`;
+      const edge = drawn.get(key);
+      if (edge) edge.addClass('stack-edge');
+      else if (!links.some((l) => l.data.id === `stack:${key}`)) {
+        links.push({ group: 'edges', data: { id: `stack:${key}`, source: rep, target: callee, kind: 'stack', width: 2 }, classes: 'stack-link stack-edge' });
+      }
+    }
+    callee = rep;
+  }
+  if (links.length) cy.add(links);
+  const cur = currentFrameRep();
+  if (cur) cy.getElementById(cur).addClass('stack-top');
+}
+
+/** The Stack panel: frames innermost first; runs of library frames fold into one line. */
+function renderStack() {
+  const panel = $('stack');
+  if (!debugStack) {
+    panel.hidden = true;
+    updateSide();
+    return;
+  }
+  const s = debugStack;
+  let html = `<h3>Call stack</h3><p class="summary">Paused in thread “${esc(s.thread)}”${s.session ? ` · ${esc(s.session)}` : ''}</p>`;
+  let libRun = 0;
+  const flush = () => {
+    if (libRun) html += `<div class="frame lib">⋯ ${libRun} library frame${libRun === 1 ? '' : 's'}</div>`;
+    libRun = 0;
+  };
+  s.frames.forEach((f, i) => {
+    const known = !!f.nodeId && !!index?.nodes.has(f.nodeId);
+    const isCurrent = i === s.current;
+    if (!known && !isCurrent) { libRun++; return; }
+    flush();
+    html += `<div class="item frame${isCurrent ? ' current' : ''}${known ? '' : ' lib'}" data-frame="${i}"${known ? ` data-id="${esc(f.nodeId!)}"` : ''}
+      title="${known ? 'Click to show on the map, double-click to open at this line' : 'Not in this project'}">
+      <span class="arrow">${isCurrent ? '▶' : ''}</span><span class="name">${esc(f.label)}</span></div>`;
+  });
+  flush();
+  panel.innerHTML = html;
+  panel.hidden = false;
+  updateSide();
+}

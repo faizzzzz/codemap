@@ -35,6 +35,7 @@ IntelliJ first, VS Code next. Both share one graph UI.
 - **Follow caret:** the declaration under the editor caret is highlighted on the map. Double-click a node to open it.
 - **Git comparison:** the **Compare** setting marks what changed against the merge-base with the default branch (**Branch**) or against HEAD (**Uncommitted**), unsaved edits included. Changed lines are mapped onto methods and classes (added / modified), and deleted methods appear as removed "ghost" boxes. Calls removed from modified code are not detected yet.
 - **Pull requests:** **Compare → Pull request** reviews the checked-out branch's GitHub PR against the merge-base with its target branch, with the PR's title linked in the status bar. **PRs** lists open pull requests; **Review** checks one out (`gh pr checkout`) and puts it on the map. It refuses while tracked files have uncommitted changes. Needs the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`).
+- **Debugger overlay:** when a debug session pauses, the paused thread's call stack is drawn on the map: every method on it is shown (even outside the current view), outlined in pink and joined caller → callee, with the selected frame strongest. Calls the map does not draw, such as through a lambda or library code, get a dashed link. The **Call stack** panel lists the frames, folding library frames; double-click one to open it at the paused line. It updates as you step and clears when the program resumes.
 
 ## Develop
 
@@ -57,6 +58,6 @@ That starts a sandbox IntelliJ IDEA with the plugin installed. Open a Java or Ko
 1. ✅ Static map, three levels, review UI, live updates, follow caret.
 2. ✅ **Git comparison:** branch or uncommitted changes marked on the map. Next: removed calls (resolve calls at the base revision).
 3. ✅ **Pull requests:** list open PRs, check one out and review it against its target branch. Next: show review comments on nodes; review a PR without checking it out.
-4. Debugger overlay: highlight the live call stack on the map.
+4. ✅ **Debugger overlay:** the paused call stack drawn on the map, updating as you step. Next: other threads; show variables from the frame on its node.
 5. VS Code extension on the same `webview/`.
 6. More languages (Python via PyCharm PSI, TypeScript).

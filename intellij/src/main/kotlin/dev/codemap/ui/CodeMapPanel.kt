@@ -29,12 +29,16 @@ import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.UIUtil
+import dev.codemap.debug.DebugStack
+import dev.codemap.debug.DebugStackSnapshot
 import dev.codemap.extract.Ids
 import dev.codemap.git.CompareMode
 import dev.codemap.model.CodeGraph
 import dev.codemap.service.CodeMapService
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
+import org.cef.CefSettings
+import org.cef.handler.CefDisplayHandlerAdapter
 import org.cef.handler.CefLoadHandlerAdapter
 import java.awt.Color
 import javax.swing.JComponent
@@ -55,6 +59,9 @@ class CodeMapPanel(private val project: Project) : Disposable {
     @Volatile
     private var pageReady = false
 
+    /** The paused debugger's call stack, drawn over the map. */
+    private val debugStack = DebugStack(project, this) { stack -> sendStack(stack) }
+
     val component: JComponent get() = browser.component
 
     init {
@@ -65,6 +72,17 @@ class CodeMapPanel(private val project: Project) : Disposable {
             handle(raw)
             null
         }
+        // Script errors in the page would otherwise vanish: put them in idea.log.
+        browser.jbCefClient.addDisplayHandler(object : CefDisplayHandlerAdapter() {
+            override fun onConsoleMessage(
+                browser: CefBrowser, level: CefSettings.LogSeverity, message: String, source: String, line: Int,
+            ): Boolean {
+                if (level == CefSettings.LogSeverity.LOGSEVERITY_ERROR || level == CefSettings.LogSeverity.LOGSEVERITY_WARNING) {
+                    thisLogger().warn("CodeMap page: $message ($source:$line)")
+                }
+                return false
+            }
+        }, browser.cefBrowser)
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(cefBrowser: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
                 if (!frame.isMain) return
@@ -95,6 +113,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 pageReady = true
                 sendTheme()
                 service.graph?.let(::sendGraph)
+                debugStack.last?.let(::sendStack)
             }
             "navigate" -> navigate(msg.str("fileUrl") ?: return, msg.get("offset")?.asInt ?: 0)
             "refresh" -> service.refresh()
@@ -110,7 +129,8 @@ class CodeMapPanel(private val project: Project) : Disposable {
                     post(mapOf("type" to "notice", "text" to (error ?: "Checked out PR #$number"), "error" to (error != null)))
                 }
             }
-            "openUrl" -> msg.str("url")?.takeIf { it.startsWith("https://") }?.let(BrowserUtil::browse)
+            "log" -> thisLogger().warn("CodeMap page error: ${msg.str("text")}")
+            "openUrl" ->msg.str("url")?.takeIf { it.startsWith("https://") }?.let(BrowserUtil::browse)
             else -> thisLogger().debug("Unknown CodeMap message: $raw")
         }
     }
@@ -135,6 +155,8 @@ class CodeMapPanel(private val project: Project) : Disposable {
     // ------------------------------------------------------------ IDE → page
 
     private fun sendGraph(graph: CodeGraph) = post(mapOf("type" to "graph", "graph" to graph))
+
+    private fun sendStack(stack: DebugStackSnapshot?) = post(mapOf("type" to "stack", "stack" to stack))
 
     private fun sendTheme() = post(
         mapOf(
