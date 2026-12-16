@@ -40,7 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Service(Service.Level.PROJECT)
 class CodeMapService(private val project: Project) : Disposable {
 
-    private val extractor = GraphExtractor(project)
+    /** Read by [CodeActions] for declaration spans. */
+    internal val extractor = GraphExtractor(project)
     private val git = GitCompare(project)
     private val annotator = DiffAnnotator(project, extractor)
     private val alarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
@@ -49,6 +50,11 @@ class CodeMapService(private val project: Project) : Disposable {
 
     @Volatile
     var graph: CodeGraph? = null
+        private set
+
+    /** What the current graph was compared against: base file texts for peek and review comments. */
+    @Volatile
+    var snapshot: GitSnapshot? = null
         private set
 
     @Volatile
@@ -132,16 +138,31 @@ class CodeMapService(private val project: Project) : Disposable {
             thisLogger().warn("CodeMap git comparison failed", e)
             GitSnapshot(mode, error = "git failed: ${e.message}")
         }
+        val snapshot0 = snapshot
         ReadAction.nonBlocking<CodeGraph> { annotator.annotate(extractor.extract(), snapshot) }
             .inSmartMode(project)          // waits for indexing to finish
             .coalesceBy(this)              // a newer rebuild cancels an older one
             .expireWith(this)
             .submit(AppExecutorUtil.getAppExecutorService())
             .onSuccess { g ->
+                val size = g.nodes.groupingBy { it.language ?: it.kind }.eachCount().entries.joinToString { "${it.value} ${it.key}" }
+                val summary = "${g.nodes.size} nodes ($size), ${g.edges.size} edges"
+                if (summary != lastSize) {
+                    lastSize = summary
+                    thisLogger().info("CodeMap map: $summary")
+                }
+                // Development aid: the sandbox sets codemap.dump to a file that receives every map as JSON.
+                System.getProperty("codemap.dump")?.let { path ->
+                    runCatching { java.io.File(path).writeText(com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(g)) }
+                }
+                this.snapshot = snapshot0
                 graph = g
                 listeners.forEach { it(g) }
             }
     }
+
+    @Volatile
+    private var lastSize = ""
 
     override fun dispose() {}
 

@@ -18,7 +18,7 @@ import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.xdebugger.XDebuggerManagerListener
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XStackFrame
-import dev.codemap.extract.Ids
+import dev.codemap.extract.LanguageSupport
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.Icon
 
@@ -29,6 +29,8 @@ data class StackFrameInfo(
     val fileUrl: String?,
     val offset: Int?,
     val line: Int?,
+    /** Local variables and parameters, for the selected frame only (filled in a moment after the stack). */
+    val variables: List<VariableInfo>? = null,
 )
 
 /** The paused thread's call stack, innermost frame first. [current] is the frame selected in the debugger. */
@@ -123,8 +125,8 @@ class DebugStack(
             val infos = frames.map { frame ->
                 val pos = frame.sourcePosition
                 val file = pos?.file
-                val nodeId = if (file != null && fileIndex.isInSourceContent(file)) {
-                    psiManager.findFile(file)?.findElementAt(pos.offset)?.let(Ids::enclosing)?.takeIf { it.startsWith("fn:") }
+                val nodeId = if (file != null && LanguageSupport.forFile(file)?.isMapped(file, fileIndex) == true) {
+                    psiManager.findFile(file)?.findElementAt(pos.offset)?.let(LanguageSupport::enclosing)?.takeIf { it.startsWith("fn:") }
                 } else null
                 StackFrameInfo(presentation(frame), nodeId, file?.url, pos?.offset, pos?.line?.plus(1))
             }
@@ -134,7 +136,15 @@ class DebugStack(
             .inSmartMode(project)
             .expireWith(this)
             .submit(AppExecutorUtil.getAppExecutorService())
-            .onSuccess { publish(gen, it) }
+            .onSuccess { snapshot ->
+                publish(gen, snapshot)
+                // Then the selected frame's variables, which the debugger computes asynchronously.
+                val frame = frames.getOrNull(snapshot.current) ?: return@onSuccess
+                FrameVariables.collect(frame, MAX_VARIABLES, { gen != generation.get() }) { vars ->
+                    if (vars.isEmpty()) return@collect
+                    publish(gen, snapshot.copy(frames = snapshot.frames.mapIndexed { i, f -> if (i == snapshot.current) f.copy(variables = vars) else f }))
+                }
+            }
     }
 
     private fun publish(gen: Int, snapshot: DebugStackSnapshot?) {
@@ -147,6 +157,7 @@ class DebugStack(
 
     private companion object {
         const val MAX_FRAMES = 200
+        const val MAX_VARIABLES = 30
         const val UPDATE_DELAY_MS = 60
         /** A step resumes and pauses again almost at once; only clear if it stays running. */
         const val CLEAR_DELAY_MS = 400

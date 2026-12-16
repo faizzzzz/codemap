@@ -2,14 +2,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { CodeGraph, CompareMode, HostMessage, UiMessage } from '../../webview/src/model';
-import { annotate, BASE_SCHEME, BaseTextProvider } from './annotate';
-import { GitCompare } from './git';
+import { annotate, BASE_SCHEME, BaseTextProvider, baseDeclarations } from './annotate';
+import { GitCompare, type GitSnapshot } from './git';
 import { GraphBuilder } from './graph';
 import type { Decl } from './symbols';
 
 const DEBOUNCE_MS = 500;
 const CARET_DEBOUNCE_MS = 250;
 const COMPARE_KEY = 'codemap.compare';
+/** What the web UI stores for this workspace (saved views...). */
+const STORE_KEY = 'codemap.ui.store';
 /** Language servers can take a while to start; an empty first map is retried. */
 const EMPTY_RETRIES = 8;
 const EMPTY_RETRY_MS = 4000;
@@ -55,6 +57,44 @@ class MapService implements vscode.Disposable {
   private emptyRetries = 0;
   private cancel = new vscode.CancellationTokenSource();
   graph: CodeGraph | undefined;
+
+  /** What the current graph was compared against, for peeking at base versions. */
+  private snap: GitSnapshot | undefined;
+  /** A method's code now and at the base revision (see Peek in the web UI's model). */
+  /**
+   * What to show for a changed box in VS Code's diff editor: its file at the base revision (through the
+   * codemap-base scheme) against the file now, and the line to start at.
+   */
+  async diffTarget(nodeId: string): Promise<{ base: vscode.Uri; now: vscode.Uri; title: string; line: number } | string> {
+    const n = this.graph?.nodes.find((x) => x.id === nodeId);
+    if (!n) return 'Not on the map any more.';
+    const snap = this.snap;
+    if (!snap?.root || !snap.base) return 'Not comparing: set Compare first.';
+    const root = snap.root;
+    const entry = n.fileUrl ? this.builder.entry(n.fileUrl) : undefined;
+    const rel = n.fileUrl ? normalize(vscode.Uri.parse(n.fileUrl).fsPath).replace(normalize(root) + '/', '') : undefined;
+    const nowLine = entry?.decls.find((d) => d.id === nodeId)?.startLine;
+    for (const f of snap.files.filter((x) => !rel || normalize(x.path) === rel)) {
+      let baseLine: number | undefined;
+      if (f.baseText !== null) {
+        const base = await baseDeclarations(f.basePath, snap.base, f.baseText, this.baseTexts);
+        baseLine = (base.find((d) => d.id === nodeId) ?? base.find((d) => d.kind === 'method' && d.name === n.name && d.parent === n.parent))?.startLine;
+        if (!rel && baseLine === undefined) continue; // a removed method: keep looking for the file that had it
+      }
+      const now = n.fileUrl ? vscode.Uri.parse(n.fileUrl) : vscode.Uri.file(`${root}/${f.path}`);
+      const base = this.baseTexts.uriFor(f.basePath, snap.base, f.baseText ?? '');
+      return { base, now, title: `${n.name} · ${snap.label}`, line: (n.diff === 'removed' ? baseLine : nowLine) ?? 0 };
+    }
+    return 'No diff for it.';
+  }
+
+  /** The declaration's range in its file, for renames and breakpoints. */
+  declaration(nodeId: string): { uri: vscode.Uri; decl: Decl } | undefined {
+    const n = this.graph?.nodes.find((x) => x.id === nodeId);
+    const entry = n?.fileUrl ? this.builder.entry(n.fileUrl) : undefined;
+    const decl = entry?.decls.find((d) => d.id === nodeId);
+    return entry && decl && n?.fileUrl ? { uri: vscode.Uri.parse(n.fileUrl), decl } : undefined;
+  }
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly log: vscode.LogOutputChannel) {
     this.builder = new GraphBuilder(log);
@@ -160,6 +200,7 @@ class MapService implements vscode.Disposable {
     // Unsaved edits are on the map already; git cannot see them, so name them.
     const unsaved = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file').map((d) => d.uri.fsPath);
     const snap = await this.git.snapshot(this.compareMode, folder.uri.fsPath, (abs) => byPath.has(normalize(abs)), unsaved);
+    this.snap = snap;
     if (snap.root) {
       const root = snap.root;
       graph = await annotate(
@@ -225,7 +266,7 @@ class MapPanel {
 
   private constructor(
     private readonly panel: vscode.WebviewPanel,
-    context: vscode.ExtensionContext,
+    private readonly context: vscode.ExtensionContext,
     private readonly service: MapService,
     private readonly log: vscode.LogOutputChannel,
   ) {
@@ -241,6 +282,8 @@ class MapPanel {
       service.onGraph((graph) => { if (this.ready) this.post({ type: 'graph', graph }); }),
       vscode.window.onDidChangeTextEditorSelection((e) => this.scheduleFocus(e.textEditor)),
       vscode.window.onDidChangeActiveTextEditor((e) => { if (e) this.scheduleFocus(e); }),
+      vscode.debug.onDidChangeBreakpoints(() => this.sendBreakpoints()),
+      service.onGraph(() => this.sendBreakpoints()),
     );
     service.start();
   }
@@ -249,11 +292,36 @@ class MapPanel {
     switch (m.type) {
       case 'ready':
         this.ready = true;
+        // VS Code's APIs cover rename, breakpoints and stepping; move, safe delete, tests and PR comments are IntelliJ-only.
+        this.post({ type: 'capabilities', refactor: ['rename'], breakpoints: true, debugControls: true, diff: true });
+        this.post({ type: 'stored', data: this.context.workspaceState.get<Record<string, string>>(STORE_KEY) ?? {} });
         if (this.service.graph) this.post({ type: 'graph', graph: this.service.graph });
+        this.sendBreakpoints();
         break;
       case 'navigate':
-        void this.navigate(m.fileUrl, m.offset);
+        void this.navigate(m.fileUrl, m.offset, m.line, m.focus ?? true);
         break;
+      case 'store': {
+        const all = { ...(this.context.workspaceState.get<Record<string, string>>(STORE_KEY) ?? {}) };
+        if (m.value === null) delete all[m.key];
+        else all[m.key] = m.value;
+        void this.context.workspaceState.update(STORE_KEY, all);
+        break;
+      }
+      case 'diff':
+        void this.showDiff(m.nodeId);
+        break;
+      case 'refactor':
+        if (m.action === 'rename' && m.name) void this.rename(m.nodeId, m.name);
+        break;
+      case 'breakpoint':
+        this.toggleBreakpoint(m.nodeId);
+        break;
+      case 'debug': {
+        const command = { resume: 'continue', stepOver: 'stepOver', stepInto: 'stepInto', stepOut: 'stepOut' }[m.action];
+        void vscode.commands.executeCommand(`workbench.action.debug.${command}`);
+        break;
+      }
       case 'refresh':
         this.service.refresh();
         break;
@@ -275,12 +343,56 @@ class MapPanel {
     }
   }
 
-  private async navigate(fileUrl: string, offset: number) {
+  private async navigate(fileUrl: string, offset: number, line?: number, focus = true) {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(fileUrl));
-    const pos = doc.positionAt(offset);
+    const pos = line ? new vscode.Position(Math.max(0, line - 1), 0) : doc.positionAt(offset);
     // Open beside the map, not in place of it.
     const column = vscode.window.visibleTextEditors.find((e) => e.viewColumn !== this.panel.viewColumn)?.viewColumn ?? vscode.ViewColumn.One;
-    await vscode.window.showTextDocument(doc, { viewColumn: column, selection: new vscode.Range(pos, pos), preserveFocus: false });
+    await vscode.window.showTextDocument(doc, { viewColumn: column, selection: new vscode.Range(pos, pos), preserveFocus: !focus, preview: !focus });
+  }
+
+  private async showDiff(nodeId: string) {
+    const t = await this.service.diffTarget(nodeId);
+    if (typeof t === 'string') return this.post({ type: 'notice', text: t, error: true });
+    const column = vscode.window.visibleTextEditors.find((e) => e.viewColumn !== this.panel.viewColumn)?.viewColumn ?? vscode.ViewColumn.One;
+    const at = new vscode.Range(t.line, 0, t.line, 0);
+    await vscode.commands.executeCommand('vscode.diff', t.base, t.now, t.title, { viewColumn: column, selection: at });
+  }
+
+  /** Renames through the language's rename provider, so every reference changes with it. */
+  private async rename(nodeId: string, name: string) {
+    const at = this.service.declaration(nodeId);
+    if (!at) return this.post({ type: 'notice', text: 'Cannot find that code any more.', error: true });
+    try {
+      const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>('vscode.executeDocumentRenameProvider', at.uri, at.decl.selection, name);
+      if (!edit || !(await vscode.workspace.applyEdit(edit))) this.post({ type: 'notice', text: `Could not rename to ${name}.`, error: true });
+    } catch (e) {
+      this.post({ type: 'notice', text: `Rename failed: ${e instanceof Error ? e.message : e}`, error: true });
+    }
+  }
+
+  /** Removes the breakpoints inside a method, or adds one on its first line of code. */
+  private toggleBreakpoint(nodeId: string) {
+    const at = this.service.declaration(nodeId);
+    if (!at) return;
+    const inside = vscode.debug.breakpoints.filter((b): b is vscode.SourceBreakpoint =>
+      b instanceof vscode.SourceBreakpoint && b.location.uri.toString() === at.uri.toString() &&
+      b.location.range.start.line >= at.decl.startLine && b.location.range.start.line <= at.decl.endLine);
+    if (inside.length) return vscode.debug.removeBreakpoints(inside);
+    const line = Math.min(at.decl.selection.line + 1, at.decl.endLine);
+    vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(at.uri, new vscode.Position(line, 0)))]);
+  }
+
+  /** The methods holding a breakpoint, for the dots on the map. */
+  private sendBreakpoints() {
+    if (!this.ready) return;
+    const ids = new Set<string>();
+    for (const b of vscode.debug.breakpoints) {
+      if (!(b instanceof vscode.SourceBreakpoint)) continue;
+      const id = this.service.enclosing(b.location.uri, b.location.range.start);
+      if (id?.startsWith('fn:')) ids.add(id);
+    }
+    this.post({ type: 'breakpoints', nodeIds: [...ids] });
   }
 
   private scheduleFocus(editor: vscode.TextEditor) {

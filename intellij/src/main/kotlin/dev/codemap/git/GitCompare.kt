@@ -5,6 +5,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import dev.codemap.model.PullRequest
+import dev.codemap.extract.LanguageSupport
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
@@ -130,9 +131,8 @@ class GitCompare(private val project: Project) {
 
     private companion object {
         const val GIT_TIMEOUT_MS = 15_000
-        val SOURCE_EXTENSIONS = setOf("java", "kt")
-
-        fun isSource(path: String) = path.substringAfterLast('.', "") in SOURCE_EXTENSIONS
+        /** A file some installed language maps (Java and Kotlin; Python with the Python plugin). */
+        fun isSource(path: String) = LanguageSupport.forPath(path) != null
 
         /** Parses `git diff --name-status -z` output into (status, basePath, path). */
         fun parseNameStatus(out: String): List<Triple<Char, String, String>> {

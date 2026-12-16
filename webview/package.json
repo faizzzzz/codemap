@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "cytoscape": "^3.35.1",
-    "cytoscape-elk": "^2.4.0",
     "elkjs": "^0.12.2"
   },
   "devDependencies": {

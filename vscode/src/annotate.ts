@@ -175,7 +175,7 @@ export async function annotate(
 }
 
 /** Declarations in a file's base revision, read through the language's symbol provider. */
-async function baseDeclarations(relPath: string, rev: string, text: string, base: BaseTextProvider): Promise<Decl[]> {
+export async function baseDeclarations(relPath: string, rev: string, text: string, base: BaseTextProvider): Promise<Decl[]> {
   try {
     const uri = base.uriFor(relPath, rev, text);
     const doc = await vscode.workspace.openTextDocument(uri);

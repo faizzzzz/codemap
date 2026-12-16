@@ -1,5 +1,5 @@
 import type { ElementDefinition } from 'cytoscape';
-import type { CodeGraph, DiffStatus, GraphNode } from './model';
+import type { CallSite, CodeGraph, DiffStatus, GraphNode } from './model';
 
 export type Level = 'packages' | 'classes' | 'methods';
 
@@ -15,6 +15,10 @@ export interface ViewState {
   showMethods: boolean;
   /** Methods on the paused debugger's call stack: always drawn, whatever the view. */
   stack: string[];
+  /** Boxes added by hand (Show callers / callees, Paths): always drawn, as part of the view. */
+  pinned: Set<string>;
+  /** Draw each class's fields, with the methods that read and write them. */
+  showFields: boolean;
 }
 
 export interface View {
@@ -31,6 +35,8 @@ type DisplayDiff = DiffStatus | 'touched';
 const CLASS_KINDS = new Set(['class', 'interface', 'enum']);
 export const METHOD_LIMIT = 500;
 export const LAYOUT_LIMIT = 1500;
+/** Called by the runtime or by convention rather than by project code. */
+const SPECIAL_METHODS = new Set(['<init>', 'main', 'toString', 'equals', 'hashCode', 'compareTo', 'close', 'run', 'call', 'invoke', 'values', 'valueOf']);
 
 export class GraphIndex {
   readonly nodes = new Map<string, GraphNode>();
@@ -44,6 +50,8 @@ export class GraphIndex {
   /** Classes that something in another class uses (calls, extends, implements). */
   private readonly classIncoming = new Set<string>();
   private readonly touched = new Set<string>();
+  /** Methods that override or are overridden: called through dispatch, so never "unused". */
+  private readonly dispatch = new Set<string>();
 
   constructor(readonly graph: CodeGraph) {
     for (const n of graph.nodes) this.nodes.set(n.id, n);
@@ -59,6 +67,7 @@ export class GraphIndex {
         addTo(this.callees, e.source, e.target);
         addTo(this.callers, e.target, e.source);
       } else if (e.kind === 'overrides') {
+        this.dispatch.add(e.source).add(e.target);
         // Virtual dispatch: a call to the overridden method may run the override.
         addTo(this.callees, e.target, e.source);
         addTo(this.callers, e.source, e.target);
@@ -97,10 +106,49 @@ export class GraphIndex {
     return false;
   }
 
+  /**
+   * A method nothing in the project calls, that is not an entry point and not reached through
+   * overriding: a candidate for deletion. Constructors, `main` and special methods are left out.
+   */
+  isUnused(id: string): boolean {
+    const n = this.nodes.get(id);
+    if (!n || n.kind !== 'method' || n.diff === 'removed' || !n.fileUrl) return false;
+    if (this.callers.get(id)?.size || this.dispatch.has(id) || this.isEntry(id) || n.annotations?.length) return false;
+    const owner = n.parent ? this.nodes.get(n.parent)?.name : undefined;
+    return !(n.name === owner || SPECIAL_METHODS.has(n.name) || /^__\w+__$/.test(n.name));
+  }
+
+  /** How many methods depend on `id`: everything that reaches it up the call stack, at any depth. */
+  dependents(id: string): number {
+    let count = this.dependentCount.get(id);
+    if (count === undefined) this.dependentCount.set(id, (count = this.reach([id], this.callers, Infinity).size));
+    return count;
+  }
+  private readonly dependentCount = new Map<string, number>();
+
+  /** The methods `id` stands for: itself, a class's methods, or every method in a package. */
+  methodsIn(id: string): string[] {
+    const n = this.nodes.get(id);
+    if (!n) return [];
+    if (n.kind === 'method') return [id];
+    const kids = this.children.get(id) ?? [];
+    return kids.flatMap((k) => (k.kind === 'method' ? [k.id] : CLASS_KINDS.has(k.kind) ? this.methodsIn(k.id) : []));
+  }
+
+  /** Every method on some call path from `from` to `to` (both ends included); empty when none exists. */
+  paths(from: string, to: string): Set<string> {
+    const a = this.methodsIn(from);
+    const b = this.methodsIn(to);
+    const forward = new Set([...a, ...this.reach(a, this.callees, Infinity)]);
+    const backward = new Set([...b, ...this.reach(b, this.callers, Infinity)]);
+    const on = new Set([...forward].filter((m) => backward.has(m)));
+    return b.some((m) => on.has(m)) ? on : new Set();
+  }
+
   classOf(id: string): string | undefined {
     const n = this.nodes.get(id);
     if (!n) return undefined;
-    if (n.kind === 'method') return n.parent;
+    if (n.kind === 'method' || n.kind === 'field') return n.parent;
     return CLASS_KINDS.has(n.kind) ? n.id : undefined;
   }
 
@@ -115,7 +163,8 @@ export class GraphIndex {
   repAt(level: Level, id: string): string | undefined {
     if (level === 'packages') return this.packageOf(id);
     if (level === 'classes') return this.classOf(id);
-    return this.nodes.get(id)?.kind === 'method' ? id : this.classOf(id);
+    const kind = this.nodes.get(id)?.kind;
+    return kind === 'method' || kind === 'field' ? id : this.classOf(id);
   }
 
   /** Methods reachable from `seeds` within `depth` hops along `adjacency`. */
@@ -261,6 +310,15 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
     const rep = ix.repAt(level, id);
     if (rep && !visible.has(rep)) visible.set(rep, 'context');
   }
+  for (const id of st.pinned) {
+    const rep = ix.repAt(level, id);
+    if (rep && !visible.has(rep)) visible.set(rep, 'core');
+  }
+  // Fields sit in the boxes of the classes whose methods are drawn.
+  if (st.showFields && level === 'methods') {
+    const classes = new Set([...visible.keys()].map((id) => ix.nodes.get(id)).filter((n) => n?.kind === 'method').map((n) => n!.parent));
+    for (const c of classes) for (const f of ix.children.get(c ?? '') ?? []) if (f.kind === 'field' && !visible.has(f.id)) visible.set(f.id, 'core');
+  }
 
   // Nesting: Classes view = package ⊃ class; Methods view = package ⊃ class ⊃ method.
   const parentOf = (n: GraphNode, isContainer: boolean): string | undefined => {
@@ -270,7 +328,7 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
   };
 
   const nodeElement = (n: GraphNode, role: Role | undefined, isContainer: boolean): ElementDefinition => {
-    const label = n.kind === 'method' ? `${n.name}()` : n.name;
+    const label = n.kind === 'method' ? `${n.name}()` : n.kind === 'field' ? `${n.name}` : n.name;
     return {
       group: 'nodes',
       data: {
@@ -282,7 +340,8 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
         fileUrl: n.fileUrl,
         offset: n.offset,
       },
-      classes: [n.kind, ix.diffOf(n.id), role && `role-${role}`, ix.isEntry(n.id) && 'entry'].filter(Boolean).join(' '),
+      classes: [n.kind, ix.diffOf(n.id), role && `role-${role}`, ix.isEntry(n.id) && 'entry', ix.isUnused(n.id) && 'unused',
+        st.pinned.has(n.id) && 'pinned'].filter(Boolean).join(' '),
     };
   };
 
@@ -300,28 +359,29 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
     if (n && !visible.has(id)) elements.push(nodeElement(n, undefined, true));
   }
 
-  type Agg = { source: string; target: string; kind: string; weight: number; diffs: Set<string> };
+  type Agg = { source: string; target: string; kind: string; weight: number; diffs: Set<string>; sites: CallSite[] };
   const edges = new Map<string, Agg>();
   // Inheritance edges connect class boxes, which may be containers rather than visible leaves.
   const present = (id: string) => visible.has(id) || containers.has(id);
   for (const e of ix.graph.edges) {
-    if (!edgeShown(level, e.kind, inheritance)) continue;
+    if (!edgeShown(level, e.kind, inheritance, st.showFields)) continue;
     const s = ix.repAt(level, e.source);
     const t = ix.repAt(level, e.target);
     if (!s || !t || s === t || !present(s) || !present(t)) continue;
     const kind = level === 'packages' ? 'depends' : e.kind;
     const key = `${kind}:${s}->${t}`;
     let agg = edges.get(key);
-    if (!agg) edges.set(key, (agg = { source: s, target: t, kind, weight: 0, diffs: new Set() }));
+    if (!agg) edges.set(key, (agg = { source: s, target: t, kind, weight: 0, diffs: new Set(), sites: [] }));
     agg.weight += e.weight;
     agg.diffs.add(e.diff ?? 'same');
+    if (e.sites) agg.sites.push(...e.sites);
   }
   for (const [id, a] of edges) {
     // A rolled-up edge is added/removed only if every underlying edge is.
     const diff = a.diffs.size === 1 && !a.diffs.has('same') ? [...a.diffs][0] : undefined;
     elements.push({
       group: 'edges',
-      data: { id, source: a.source, target: a.target, kind: a.kind, weight: a.weight, width: 1 + Math.log2(a.weight) },
+      data: { id, source: a.source, target: a.target, kind: a.kind, weight: a.weight, width: 1 + Math.log2(a.weight), sites: a.sites },
       classes: [a.kind, diff].filter(Boolean).join(' '),
     });
   }
@@ -340,7 +400,8 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
  * Methods show calls and overrides (plus class inheritance when drawn inside the Classes view);
  * coarser levels show calls and inheritance, since overrides would repeat it.
  */
-function edgeShown(level: Level, kind: string, inheritance = false): boolean {
+function edgeShown(level: Level, kind: string, inheritance = false, fields = false): boolean {
+  if (kind === 'reads' || kind === 'writes') return fields && level === 'methods';
   if (level !== 'methods') return kind !== 'overrides';
   return kind === 'calls' || kind === 'overrides' || (inheritance && (kind === 'extends' || kind === 'implements'));
 }

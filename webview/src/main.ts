@@ -1,13 +1,13 @@
 import cytoscape from 'cytoscape';
 import type { Core, EdgeSingular, ElementDefinition, LayoutOptions, NodeSingular } from 'cytoscape';
-import elk from 'cytoscape-elk';
 import './styles.css';
 import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
-import type { CodeGraph, Comparison, CompareMode, DebugStack, GraphNode, HostMessage, PullRequest, Theme } from './model';
-
-cytoscape.use(elk);
+import { flowLayout, unroute } from './layout';
+import { askText, closeMenu, pickFrom, showMenu, type MenuEntry } from './menu';
+import { findSymbols, type Match } from './goto';
+import type { CallSite, Capabilities, CodeGraph, Comparison, CompareMode, DebugStack, GraphNode, HostMessage, PullRequest, ReviewComment, TestRef, Theme } from './model';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CLASS_KINDS = new Set(['class', 'interface', 'enum']);
@@ -28,7 +28,7 @@ let prs: { list: PullRequest[] | null; error?: string; checkingOut?: number } = 
 let noticeTimer = 0;
 /** The paused debugger's call stack, or null while the program runs (or no debugger is attached). */
 let debugStack: DebugStack | null = null;
-const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [] };
+const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [], pinned: new Set(), showFields: false };
 
 const cy: Core = cytoscape({
   container: $('graph'),
@@ -56,7 +56,132 @@ function onHostMessage(m: HostMessage) {
   else if (m.type === 'prs') { prs = { list: m.prs, error: m.error }; renderPrs(); }
   else if (m.type === 'notice') showNotice(m.text, m.error);
   else if (m.type === 'stack') setStack(m.stack ?? null);
+  else if (m.type === 'capabilities') { const { type: _t, ...c } = m; caps = c; renderInspector(); renderStack(); }
+  else if (m.type === 'stored') stored = { ...m.data };
+  else if (m.type === 'breakpoints') setBreakpoints(m.nodeIds);
+  else if (m.type === 'comments') setComments(m.comments, m.error);
+  else if (m.type === 'tests') setTests(m.tests, m.error);
 }
+
+/** What the host can do beyond showing the map (see Capabilities); the browser preview can do none of it. */
+let caps: Capabilities = {};
+
+// ---------------------------------------------------------------- per-project storage
+
+/** Values the UI keeps for this project (saved views...): in the IDE's project settings, or localStorage in a browser. */
+let stored: Record<string, string> = (() => {
+  if (host.kind !== 'browser') return {};
+  try { return JSON.parse(localStorage.getItem('codemap.store') ?? '{}'); } catch { return {}; }
+})();
+
+function store(key: string, value: string | null) {
+  if (value === null) delete stored[key];
+  else stored[key] = value;
+  if (host.kind === 'browser') {
+    try { localStorage.setItem('codemap.store', JSON.stringify(stored)); } catch { /* storage may be unavailable */ }
+  } else host.send({ type: 'store', key, value });
+}
+
+// ---------------------------------------------------------------- saved views
+
+/** A named slice of the map to come back to, such as "checkout flow". */
+interface SavedView {
+  name: string;
+  level: Level;
+  scope: string[];
+  review: boolean;
+  depth: number;
+  showMethods: boolean;
+  pinned: string[];
+  selected: string | null;
+}
+
+function savedViews(): SavedView[] {
+  try { return JSON.parse(stored.views ?? '[]'); } catch { return []; }
+}
+
+function saveView(name: string) {
+  const view: SavedView = {
+    name, level: state.level, scope: [...state.scope], review: state.review, depth: state.depth,
+    showMethods: state.showMethods, pinned: [...state.pinned], selected: selectedId,
+  };
+  store('views', JSON.stringify([...savedViews().filter((v) => v.name !== name), view].sort((a, b) => a.name.localeCompare(b.name))));
+  showNotice(`Saved view “${name}”.`);
+}
+
+function applyView(v: SavedView) {
+  state.level = v.level;
+  state.scope = new Set(v.scope);
+  state.review = v.review && !!index?.hasChanges;
+  state.depth = v.depth;
+  state.showMethods = v.showMethods;
+  state.pinned = new Set(v.pinned);
+  selectedId = v.selected;
+  inspectedId = v.selected;
+  clearPath();
+  render(true);
+}
+
+$('views').addEventListener('click', (e) => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const views = savedViews();
+  showMenu(r.left, r.bottom + 4, [
+    ...views.map((v): MenuEntry => ({ label: v.name, run: () => applyView(v) })),
+    ...(views.length ? (['separator'] as MenuEntry[]) : []),
+    {
+      label: 'Save this view…',
+      run: async () => {
+        const name = await askText(r.left, r.bottom + 4, 'Name this view, e.g. “checkout flow”');
+        if (name) saveView(name);
+      },
+    },
+    {
+      label: 'Delete a view…',
+      disabled: !views.length,
+      run: () => showMenu(r.left, r.bottom + 4, views.map((v) => ({
+        label: `Delete “${v.name}”`,
+        run: () => store('views', JSON.stringify(savedViews().filter((x) => x.name !== v.name))),
+      }))),
+    },
+    'separator',
+    {
+      label: 'Start from an entry point…',
+      hint: 'main, handlers',
+      disabled: !entryPoints().length,
+      run: () => showMenu(r.left, r.bottom + 4, entryPoints().slice(0, 40).map((id) => {
+        const n = index!.nodes.get(id)!;
+        const owner = n.parent ? index!.nodes.get(n.parent)?.name : undefined;
+        return { label: `${owner ? `${owner}.` : ''}${n.name}()`, hint: n.annotations?.map((a) => `@${a}`).join(' '), run: () => showFlow(id) };
+      })),
+    },
+  ]);
+});
+
+/** Methods nothing in the project calls but a framework or the runtime does (handlers, main...). */
+function entryPoints(): string[] {
+  if (!index) return [];
+  const ix = index;
+  return ix.graph.nodes.filter((n) => n.kind === 'method' && ix.isEntry(n.id))
+    .sort((a, b) => ix.reach([b.id], ix.callees, Infinity).size - ix.reach([a.id], ix.callees, Infinity).size)
+    .map((n) => n.id);
+}
+
+/** Draws what an entry point runs, a few calls deep, and lights that flow up from the top. */
+function showFlow(id: string, depth = FLOW_DEPTH) {
+  if (!index) return;
+  const seeds = index.methodsIn(id);
+  const flow = new Set([...seeds, ...index.reach(seeds, index.callees, depth)]);
+  clearPath();
+  flow.forEach((m) => state.pinned.add(m));
+  pathMethods = flow;
+  pathEnds = [id];
+  render(false, true);
+  applyPath();
+  reveal(id);
+  const name = esc(index.nodes.get(id)?.name ?? id);
+  showBanner(`What <b>${name}</b> runs: <b>${flow.size - seeds.length}</b> methods within ${depth} calls of it. Esc or a click on the background clears it.`);
+}
+const FLOW_DEPTH = 3;
 
 function setGraph(g: CodeGraph) {
   index = new GraphIndex(g);
@@ -90,7 +215,7 @@ function render(forceLayout = false, keepView = false) {
   const view = buildView(index, state);
   if (!index.graph.nodes.length) {
     view.hint =
-      'No Java or Kotlin sources found. Wait for the Maven/Gradle import and indexing to finish; ' +
+      'No source files found. Wait for the project import and indexing to finish; ' +
       'if the import failed, fix it and the map will fill in on its own.';
   }
   const hint = $('hint');
@@ -118,6 +243,7 @@ function render(forceLayout = false, keepView = false) {
   }
   highlight(selectedId, inspectedId); // also refreshes the side panels
   applyStack();
+  applyMarks();
   updateStatus();
 }
 
@@ -162,30 +288,43 @@ function restoreAnchor(a: Anchor) {
 }
 
 function runLayout(anchor: Anchor | null = null) {
-  const fit = !anchor;
-  const options =
-    cy.nodes().length > LAYOUT_LIMIT
-      ? { name: 'grid', fit, padding: 30 }
-      : {
-          name: 'elk',
-          fit,
-          padding: 30,
-          nodeDimensionsIncludeLabels: true,
-          animate: false,
-          elk: {
-            algorithm: 'layered',
-            // Top-down, so callers sit above and callees below: up/down the stack reads literally.
-            'elk.direction': 'DOWN',
-            'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
-            'elk.layered.spacing.nodeNodeBetweenLayers': 45,
-            'elk.spacing.nodeNode': 18,
-            'elk.padding': '[top=30,left=12,bottom=12,right=12]',
-          },
-        };
-  const layout = cy.layout(options as LayoutOptions);
-  // ELK lays out asynchronously, so restore the view once positions are final.
-  if (anchor) layout.one('layoutstop', () => restoreAnchor(anchor));
-  layout.run();
+  const done = () => {
+    if (anchor) restoreAnchor(anchor);
+    else fitReadable();
+  };
+  if (cy.nodes().length > LAYOUT_LIMIT) {
+    cy.layout({ name: 'grid', fit: false, padding: 30 } as LayoutOptions).run();
+    done();
+    return;
+  }
+  // ELK lays out asynchronously; a newer layout supersedes this one (flowLayout then resolves false).
+  flowLayout(cy)
+    .then((applied) => {
+      if (!applied) return;
+      done();
+      applyStack(); // stack links are drawn after the routes, between the new positions
+      reportRendering();
+    })
+    .catch((e: unknown) => {
+      console.error('CodeMap layout failed', e);
+      host.send({ type: 'log', text: `Layout failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}` });
+    });
+}
+
+let renderingReported = false;
+
+/** Once per page: how the map is drawn, to the host's log, for telling rendering apart from layout problems. */
+function reportRendering() {
+  if (renderingReported || host.kind === 'browser') return;
+  renderingReported = true;
+  const canvases = [...document.querySelectorAll<HTMLCanvasElement>('#graph canvas')].map((c) => `${c.width}x${c.height}/${c.clientWidth}x${c.clientHeight}`);
+  const routed = cy.edges().filter((e) => e.style('curve-style') === 'round-segments').length;
+  host.send({
+    type: 'log',
+    level: 'info',
+    text: `rendering: devicePixelRatio=${devicePixelRatio} window=${innerWidth}x${innerHeight} canvas(px/css)=${canvases.join(',')} ` +
+      `zoom=${cy.zoom().toFixed(2)} edges=${cy.edges().length} routed=${routed} ua=${navigator.userAgent}`,
+  });
 }
 
 function applyTheme(t: Theme) {
@@ -216,6 +355,8 @@ function highlight(id: string | null, inspect: string | null = id) {
 
 function reapplyHighlight() {
   cy.elements().removeClass('faded hl');
+  // A traced path stays lit over the selection until it is cleared.
+  if (pathMethods) return applyPath();
   if (!selectedId) return;
   const node = cy.getElementById(selectedId);
   if (node.empty()) return;
@@ -240,12 +381,49 @@ function centerOn(id: string, onlyIfHidden = false) {
 }
 
 function navigate(n: GraphNode | undefined) {
-  if (!n?.fileUrl) return;
+  if (n?.fileUrl) openAt(n.fileUrl, n.offset ?? 0);
+}
+
+function openAt(fileUrl: string, offset: number, note?: string) {
   if (host.kind === 'browser') {
-    $('status').textContent = `Would open ${n.fileUrl} at offset ${n.offset ?? 0}`;
+    $('status').textContent = `Would open ${fileUrl} at offset ${offset}${note ? ` · ${note}` : ''}`;
     return;
   }
-  host.send({ type: 'navigate', fileUrl: n.fileUrl, offset: n.offset ?? 0 });
+  host.send({ type: 'navigate', fileUrl, offset });
+  if (note) updateStatus(note);
+}
+
+// ---------------------------------------------------------------- lines
+
+/** The line last clicked, and which of its call sites was opened, so the next click opens the next one. */
+let lineClick: { id: string; index: number } | null = null;
+
+function lineLabel(e: EdgeSingular): string {
+  const name = (n: NodeSingular) => n.data('label') ?? n.id().replace(/^\w+:/, '');
+  return `${name(e.source())} → ${name(e.target())}`;
+}
+
+/**
+ * A click on a line selects it (its two ends stay lit, the rest fades) and opens the code where the
+ * call is made. Clicking it again opens the next call site, for a line that stands for several calls.
+ */
+function openLine(e: EdgeSingular) {
+  highlight(null);
+  const keep = e.union(e.connectedNodes());
+  cy.elements().not(keep.union(keep.ancestors())).not(':parent').addClass('faded');
+  e.addClass('hl');
+
+  const sites = (e.data('sites') as CallSite[] | undefined) ?? [];
+  if (!sites.length) {
+    // Inheritance has no call site: open the subclass, where the relation is declared.
+    navigate(index?.nodes.get(e.source().id()));
+    return;
+  }
+  const index_ = lineClick?.id === e.id() ? (lineClick.index + 1) % sites.length : 0;
+  lineClick = { id: e.id(), index: index_ };
+  const site = sites[index_];
+  const more = sites.length > 1 ? ` · call ${index_ + 1} of ${sites.length}, click the line again for the next` : '';
+  openAt(site.fileUrl, site.offset, `${lineLabel(e)}${more}`);
 }
 
 function focusFromEditor(nodeId: string) {
@@ -319,6 +497,9 @@ function goUp() {
 
 // ---------------------------------------------------------------- changes panel
 
+/** A changed method with at least this many dependents is flagged as risky in the Changes panel. */
+const RISKY_DEPENDENTS = 5;
+
 function renderChanges() {
   const panel = $('changes');
   if (!index || !index.hasChanges) {
@@ -358,14 +539,18 @@ function renderChanges() {
     for (const c of byPackage.get(p)!.sort()) {
       const cls = ix.nodes.get(c)!;
       html += `<div class="item cls" data-id="${esc(c)}">${badge(cls.diff)}${esc(cls.name)}</div>`;
-      for (const m of changedClasses.get(c)!) {
-        const callers = ix.reach([m.id], ix.callers, Infinity).size;
+      // Riskiest first: the more code depends on a change, the more a mistake in it can break.
+      const methods = [...changedClasses.get(c)!].sort((a, b) => ix.dependents(b.id) - ix.dependents(a.id));
+      for (const m of methods) {
+        const callers = ix.dependents(m.id);
         const callees = ix.reach([m.id], ix.callees, Infinity).size;
-        html += `<div class="item fn" data-id="${esc(m.id)}" title="Double-click to open">${badge(m.diff)}${esc(m.name)}()
+        const risky = callers >= RISKY_DEPENDENTS ? ' risky' : '';
+        html += `<div class="item fn${risky}" data-id="${esc(m.id)}" title="${callers} methods depend on it (callers at any depth) · double-click to open">${badge(m.diff)}${esc(m.name)}()
           <span class="impact"><span class="up">↑${callers}</span> <span class="down">↓${callees}</span></span></div>`;
       }
     }
   }
+  html += testsSection();
   panel.innerHTML = html;
   updateSide();
 }
@@ -408,6 +593,7 @@ function methodBlock(ix: GraphIndex, m: GraphNode): string {
       <span class="impact"><span class="up">↑${callers.length}</span> <span class="down">↓${calls.length}</span></span></div>
     <div class="rel"><span class="lbl up">↑ called by</span>${list(callers)}</div>
     <div class="rel"><span class="lbl down">↓ calls</span>${list(calls)}</div>
+    ${fieldUse(ix, m.id)}
   </div>`;
 }
 
@@ -433,6 +619,9 @@ function renderInspector() {
   if (n.diff === 'removed' && !n.fileUrl) {
     html += '<p class="note removed">Removed since the base revision: it is no longer in the code.</p>';
   }
+  if (ix.isUnused(n.id)) {
+    html += '<p class="note unused">Unused: nothing in this project calls it, and it is not an entry point or an override. A candidate for deletion.</p>';
+  }
   if (ix.isEntry(n.id)) {
     html += `<p class="note">Entry point: nothing in this project calls it, so the framework or runtime most likely does${
       n.annotations?.length ? ` (${esc(annotationText(n))})` : ''}.</p>`;
@@ -440,6 +629,8 @@ function renderInspector() {
 
   if (n.kind === 'method') {
     html += methodBlock(ix, n);
+    html += diffSection(n);
+    html += commentSection(n);
   } else if (CLASS_KINDS.has(n.kind)) {
     const rel = (kind: string, outgoing: boolean) =>
       ix.graph.edges.filter((e) => e.kind === kind && (outgoing ? e.source : e.target) === n.id).map((e) => ref(outgoing ? e.target : e.source));
@@ -452,6 +643,11 @@ function renderInspector() {
     html += `<div class="sec">Methods (${methods.length})
       ${methods.length ? `<button data-act="map" data-id="${esc(n.id)}" title="Show these methods and their neighbours on the map">Show on map</button>` : ''}</div>`;
     html += methods.length ? methods.map((m) => methodBlock(ix, m)).join('') : '<p class="meta">No methods.</p>';
+  } else if (n.kind === 'field') {
+    const by = (kind: string) => ix.graph.edges.filter((e) => e.kind === kind && e.target === n.id).map((e) => ref(e.source, n.parent));
+    const none = '<span class="none">nothing in this project</span>';
+    html += `<div class="rel"><span class="lbl">read by</span>${by('reads').join('') || none}</div>`;
+    html += `<div class="rel"><span class="lbl">written by</span>${by('writes').join('') || none}</div>`;
   } else if (n.kind === 'package') {
     const classes = (ix.children.get(n.id) ?? []).filter((c) => CLASS_KINDS.has(c.kind)).sort((a, b) => a.name.localeCompare(b.name));
     html += `<div class="sec">Classes (${classes.length})</div>`;
@@ -467,14 +663,86 @@ function renderInspector() {
   updateSide();
 }
 
+/** The side panel can be put away with the Panel button, e.g. in a narrow tool window. */
+let sideClosed = (() => {
+  try { return localStorage.getItem('codemap.side') === 'closed'; } catch { return false; }
+})();
+
 /** Shows the side bar when either panel has content; the map canvas must be resized when it toggles. */
 function updateSide() {
   const side = $('side');
-  const hide = $('inspector').hidden && $('changes').hidden && $('stack').hidden;
+  const empty = $('inspector').hidden && $('changes').hidden && $('stack').hidden;
+  const hide = empty || sideClosed;
+  $('side-toggle').classList.toggle('active', !sideClosed);
+  $('splitter').hidden = hide;
   if (side.hidden !== hide) {
     side.hidden = hide;
     cy.resize();
   }
+}
+
+// Dragging the divider resizes the side panel: its width beside the map, its height under it (narrow windows).
+{
+  const side = $('side');
+  const splitter = $('splitter');
+  const narrow = () => matchMedia('(max-width: 720px)').matches;
+  /** The map always keeps at least this much room, however wide the panel was dragged in a bigger window. */
+  const MIN_MAP = 320;
+  const apply = (size: number | null) => {
+    const room = narrow() ? innerHeight - MIN_MAP / 2 : innerWidth - MIN_MAP;
+    const fit = size ? Math.max(180, Math.min(size, room)) : null;
+    side.style.width = fit && !narrow() ? `${fit}px` : '';
+    side.style.height = fit && narrow() ? `${fit}px` : '';
+    side.style.maxHeight = fit && narrow() ? 'none' : '';
+  };
+  const saved = () => { try { return Number(localStorage.getItem(narrow() ? 'codemap.sideHeight' : 'codemap.sideWidth')) || null; } catch { return null; } };
+  apply(saved());
+  window.addEventListener('resize', () => { apply(saved()); cy.resize(); });
+  splitter.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    splitter.setPointerCapture(e.pointerId);
+    splitter.classList.add('dragging');
+    const body = $('body').getBoundingClientRect();
+    const move = (ev: PointerEvent) => {
+      const size = narrow() ? body.bottom - ev.clientY : body.right - ev.clientX;
+      const max = narrow() ? body.height - MIN_MAP / 2 : body.width - MIN_MAP;
+      apply(Math.round(Math.max(180, Math.min(size, max))));
+      cy.resize();
+    };
+    const up = () => {
+      splitter.classList.remove('dragging');
+      splitter.removeEventListener('pointermove', move);
+      const size = narrow() ? side.offsetHeight : side.offsetWidth;
+      try { localStorage.setItem(narrow() ? 'codemap.sideHeight' : 'codemap.sideWidth', String(size)); } catch { /* storage may be unavailable */ }
+    };
+    splitter.addEventListener('pointermove', move);
+    splitter.addEventListener('pointerup', up, { once: true });
+  });
+}
+
+$('side-toggle').addEventListener('click', () => {
+  sideClosed = !sideClosed;
+  try { localStorage.setItem('codemap.side', sideClosed ? 'closed' : 'open'); } catch { /* storage may be unavailable */ }
+  updateSide();
+});
+
+/** Below this zoom, box names and lines are too small to read. */
+const READABLE_ZOOM = 0.6;
+
+/**
+ * Fits the map, unless that would shrink it past reading (a big map in a narrow tool window):
+ * then it stays readable and starts at the changes under review, or at the top of the map.
+ * The Fit button still fits everything.
+ */
+function fitReadable() {
+  cy.fit(undefined, 30);
+  if (cy.zoom() >= READABLE_ZOOM) return;
+  const changed = cy.nodes('.added, .modified, .removed, .role-changed').filter((n) => !n.isParent());
+  const bb = (changed.nonempty() ? changed : cy.elements()).boundingBox();
+  cy.zoom(READABLE_ZOOM);
+  const z = cy.zoom();
+  const x = bb.w * z < cy.width() ? (bb.x1 + bb.x2) / 2 : bb.x1 + cy.width() / 2 / z - 30 / z;
+  cy.pan({ x: cy.width() / 2 - x * z, y: 30 - bb.y1 * z });
 }
 
 /** Inspects `id` and shows it on the map, widening the drill-down scope if it is not visible. */
@@ -562,6 +830,7 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => setLevel(b.dataset.level as Level)));
 $('review').addEventListener('change', (e) => { state.review = (e.target as HTMLInputElement).checked; render(); });
 $('show-methods').addEventListener('change', (e) => { state.showMethods = (e.target as HTMLInputElement).checked; render(); });
+$('show-fields').addEventListener('change', (e) => { state.showFields = (e.target as HTMLInputElement).checked; render(); });
 $('compare').addEventListener('change', (e) => {
   host.send({ type: 'compare', mode: (e.target as HTMLSelectElement).value as CompareMode });
   $('status').textContent = 'Comparing…';
@@ -582,28 +851,308 @@ $('fit').addEventListener('click', () => cy.fit(undefined, 30));
 $('relayout').addEventListener('click', () => render(true));
 $('refresh').addEventListener('click', () => host.send({ type: 'refresh' }));
 
+// ---------------------------------------------------------------- go to symbol
+
 const search = $<HTMLInputElement>('search');
+const results = $('goto');
+let matches: Match[] = [];
+let matchIndex = 0;
+
+function renderMatches() {
+  results.hidden = !matches.length;
+  results.innerHTML = matches.map((m, i) => `<div class="hit${i === matchIndex ? ' active' : ''}" data-i="${i}">
+    <span class="k ${m.node.kind}">${m.node.kind[0].toUpperCase()}</span>${esc(m.node.kind === 'method' ? `${m.node.name}()` : m.node.name)}
+    <span class="ctx">${esc(m.context)}</span></div>`).join('');
+  results.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function closeSearch() {
+  matches = [];
+  renderMatches();
+}
+
+/** Jumps to a symbol: shown on the map (its scope widened if needed) and inspected. */
+function goTo(m: Match) {
+  search.value = '';
+  closeSearch();
+  search.blur();
+  const id = m.node.id;
+  if (!index) return;
+  // In review, a symbol outside the impact set is added to the view rather than leaving review.
+  if (state.review && cy.getElementById(index.repAt(drawLevel(index, state), id) ?? id).empty()) {
+    state.pinned.add(id);
+    render();
+  }
+  reveal(id);
+}
+
 search.addEventListener('input', () => {
-  const q = search.value.trim().toLowerCase();
-  cy.nodes().removeClass('match');
-  if (q) cy.nodes().filter((n) => String(n.data('label')).toLowerCase().includes(q)).addClass('match');
+  matches = index ? findSymbols(index, search.value) : [];
+  matchIndex = 0;
+  renderMatches();
 });
 search.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { const m = cy.$('.match'); if (m.nonempty()) cy.animate({ fit: { eles: m, padding: 60 } }, { duration: 250 }); }
-  if (e.key === 'Escape') { search.value = ''; cy.nodes().removeClass('match'); search.blur(); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (matches.length) matchIndex = (matchIndex + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length;
+    renderMatches();
+  } else if (e.key === 'Enter' && matches[matchIndex]) goTo(matches[matchIndex]);
+  else if (e.key === 'Escape') { search.value = ''; closeSearch(); search.blur(); }
+});
+search.addEventListener('blur', () => setTimeout(closeSearch, 150)); // after a click on a result
+results.addEventListener('mousedown', (e) => {
+  const hit = (e.target as HTMLElement).closest<HTMLElement>('.hit');
+  if (hit) { e.preventDefault(); goTo(matches[Number(hit.dataset.i)]); }
 });
 
+// ---------------------------------------------------------------- keyboard
+
+/** The last arrow-key step, so Left/Right can try the other callers or callees of the same method. */
+let step: { from: string; options: string[]; i: number } | null = null;
+
+/** ↑ goes to a caller, ↓ to a callee; ← and → switch between the alternatives of that step. */
+function walk(key: string) {
+  if (!index) return;
+  const current = inspectedId ?? selectedId;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (!step || !step.options.length) return;
+    step.i = (step.i + (key === 'ArrowRight' ? 1 : step.options.length - 1)) % step.options.length;
+  } else {
+    if (!current) return;
+    const methods = index.methodsIn(current);
+    const next = new Set<string>();
+    for (const m of methods) for (const n of (key === 'ArrowUp' ? index.callers : index.callees).get(m) ?? []) next.add(n);
+    const options = [...next].sort((a, b) => (index!.nodes.get(a)?.name ?? '').localeCompare(index!.nodes.get(b)?.name ?? ''));
+    if (!options.length) {
+      updateStatus(key === 'ArrowUp' ? 'Nothing in this project calls it.' : 'It calls nothing in this project.');
+      return;
+    }
+    step = { from: current, options, i: 0 };
+  }
+  const target = step.options[step.i];
+  if (cy.getElementById(index.repAt(drawLevel(index, state), target) ?? target).empty()) {
+    state.pinned.add(target);
+    render();
+  }
+  reveal(target);
+  const n = index.nodes.get(target);
+  if (step.options.length > 1) updateStatus(`${n?.name}() · ${step.i + 1} of ${step.options.length}, ← → for the others`);
+}
+
 document.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-  if (e.key === 'Enter') drillIn();
-  else if (e.key === 'Backspace') goUp();
-  else if (e.key === 'Escape') { cy.$(':selected').unselect(); highlight(null); }
-  else if (e.key === '/') { e.preventDefault(); search.focus(); }
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key.startsWith('Arrow')) { e.preventDefault(); walk(e.key); return; }
+  const inspected = inspectedId ? index?.nodes.get(inspectedId) : undefined;
+  if (e.key === 'Enter') {
+    // Enter opens a method's code; on a class or package it drills in.
+    if (inspected?.kind === 'method') navigate(inspected);
+    else drillIn();
+  } else if (e.key === 'Backspace') goUp();
+  else if (e.key === 'Escape') { cy.$(':selected').unselect(); clearPath(); highlight(null); }
+  else if (e.key === '/' || (e.key.toLowerCase() === 'n' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); search.focus(); }
   else if (e.key === 'f') cy.fit(undefined, 30);
 });
 
-cy.on('tap', 'node', (e) => highlight(e.target.id()));
-cy.on('tap', (e) => { if (e.target === cy) highlight(null); });
+// ---------------------------------------------------------------- expanding the view, paths
+
+/** Adds the callers (or callees) of `id` to the view, one level. */
+function expand(id: string, up: boolean) {
+  if (!index) return;
+  const added: string[] = [];
+  for (const m of index.methodsIn(id)) {
+    for (const n of (up ? index.callers : index.callees).get(m) ?? []) if (!state.pinned.has(n)) { state.pinned.add(n); added.push(n); }
+  }
+  if (!added.length) {
+    updateStatus(up ? 'Nothing in this project calls it.' : 'It calls nothing in this project.');
+    return;
+  }
+  render(false, true);
+  highlight(selectedId, inspectedId);
+  updateStatus(`Added ${added.length} ${up ? 'caller' : 'callee'}${added.length === 1 ? '' : 's'} · right-click › Clear added boxes to undo`);
+}
+
+/** Tracing paths: the first end, while waiting for the user to click the second. */
+let pathFrom: string | null = null;
+/** The methods on the traced paths, kept lit until Esc or a click on the background. */
+let pathMethods: Set<string> | null = null;
+
+/** The ends of a traced path (or the entry point of a flow), outlined in gold. */
+let pathEnds: string[] = [];
+
+function startPath(id: string) {
+  clearPath();
+  pathFrom = id;
+  pathEnds = [id];
+  if (index) cy.getElementById(index.repAt(drawLevel(index, state), id) ?? id).addClass('path-end');
+  showBanner(`Tracing call paths with <b>${esc(index?.nodes.get(id)?.name ?? id)}</b>: now click the other box, one it calls or one that calls it. Esc cancels.`);
+}
+
+/**
+ * Lights the call paths between the two boxes, whichever way they run: down the stack (the first box
+ * calls the second, through any chain) or up it (the second calls the first). Both when they call each other.
+ */
+function finishPath(to: string) {
+  if (!index || !pathFrom) return;
+  const from = pathFrom;
+  pathFrom = null;
+  hideBanner();
+  const down = index.paths(from, to);
+  const up = index.paths(to, from);
+  const name = (id: string) => `<b>${esc(index!.nodes.get(id)?.name ?? id)}</b>`;
+  if (!down.size && !up.size) {
+    cy.nodes().removeClass('path-end');
+    pathEnds = [];
+    showNotice(`Neither calls the other in this project: no call path between ${index.nodes.get(from)?.name} and ${index.nodes.get(to)?.name}.`);
+    return;
+  }
+  const on = new Set([...down, ...up]);
+  on.forEach((m) => state.pinned.add(m));
+  pathMethods = on;
+  pathEnds = [from, to];
+  render(false, true);
+  applyPath();
+  const how = down.size && up.size ? `${name(from)} and ${name(to)} call each other`
+    : down.size ? `${name(from)} calls ${name(to)} (down the stack)`
+    : `${name(from)} is called by ${name(to)} (up the stack)`;
+  showBanner(`${how}: <b>${on.size}</b> methods on the paths. Esc or a click on the background clears it.`);
+}
+
+function applyPath() {
+  if (!pathMethods || !index) return;
+  const level = drawLevel(index, state);
+  const reps = new Set([...pathMethods].map((m) => index!.repAt(level, m)).filter(Boolean) as string[]);
+  const nodes = cy.nodes().filter((n) => reps.has(n.id()));
+  const edges = cy.edges().filter((e) => e.data('kind') === 'calls' && reps.has(e.source().id()) && reps.has(e.target().id()));
+  const keep = nodes.union(edges);
+  cy.elements().not(keep.union(nodes.ancestors())).not(':parent').addClass('faded');
+  nodes.addClass('on-path');
+  edges.addClass('on-path');
+  for (const end of pathEnds) cy.getElementById(index.repAt(level, end) ?? end).addClass('path-end');
+}
+
+function clearPath() {
+  const had = pathFrom || pathMethods;
+  pathFrom = null;
+  pathMethods = null;
+  pathEnds = [];
+  if (!had) return;
+  hideBanner();
+  cy.elements().removeClass('faded hl on-path path-end');
+}
+
+/** A message over the map for a step the user has to finish or can undo, such as a traced path. */
+function showBanner(html: string) {
+  const b = $('banner');
+  b.innerHTML = html;
+  b.hidden = false;
+}
+function hideBanner() {
+  $('banner').hidden = true;
+}
+
+// ---------------------------------------------------------------- context menu
+
+function nodeMenu(id: string, x: number, y: number): MenuEntry[] {
+  const n = index?.nodes.get(id);
+  if (!n) return [];
+  const isMethod = n.kind === 'method';
+  const isClass = CLASS_KINDS.has(n.kind);
+  const inCode = !!n.fileUrl; // a removed method has no code left to act on
+  const can = (a: 'rename' | 'move' | 'safeDelete' | 'addMethod') => !!caps.refactor?.includes(a) && inCode;
+  const refactor = (action: 'rename' | 'move' | 'safeDelete' | 'addMethod', name?: string) => host.send({ type: 'refactor', action, nodeId: id, name });
+  const entries: MenuEntry[] = [
+    { label: 'Open code', hint: 'Enter', disabled: !inCode, run: () => navigate(n) },
+    ...(caps.diff && n.diff && comparison?.mode !== 'off' ? [{ label: 'Show diff', run: () => showDiff(id) } as MenuEntry] : []),
+    'separator',
+    { label: 'Show callers', hint: '↑', disabled: n.kind === 'package', run: () => expand(id, true) },
+    { label: 'Show callees', hint: '↓', disabled: n.kind === 'package', run: () => expand(id, false) },
+    { label: 'Show what it runs', hint: '3 calls deep', disabled: n.kind === 'package', run: () => showFlow(id) },
+    { label: 'Trace paths with…', hint: 'then click a box', run: () => startPath(id) },
+    { label: 'Clear added boxes', disabled: !state.pinned.size, run: () => { state.pinned.clear(); clearPath(); render(false, true); } },
+  ];
+  if (caps.refactor?.length && (isMethod || isClass)) {
+    entries.push('separator');
+    if (can('rename')) {
+      entries.push({
+        label: 'Rename…',
+        hint: 'Shift+F6',
+        run: async () => {
+          const name = await askText(x, y, `Rename ${n.name} to`, n.name);
+          if (name && name !== n.name) refactor('rename', name);
+        },
+      });
+    }
+    if (isMethod && can('move')) {
+      entries.push({
+        label: 'Move to class…',
+        run: async () => {
+          // Classes in the same package first: the usual place a method moves to.
+          const pkg = index!.packageOf(id);
+          const classes = index!.graph.nodes.filter((c) => CLASS_KINDS.has(c.kind) && c.id !== n.parent && c.fileUrl)
+            .sort((a, b) => Number(b.parent === pkg) - Number(a.parent === pkg) || a.name.localeCompare(b.name));
+          const target = await pickFrom(x, y, `Move ${n.name}() to`, classes, (c) => c.name, (c) => index!.nodes.get(c.parent ?? '')?.name ?? '');
+          if (target) host.send({ type: 'refactor', action: 'move', nodeId: id, targetId: target.id });
+        },
+      });
+    }
+    if (isClass && can('addMethod')) {
+      entries.push({
+        label: 'Add method…',
+        run: async () => {
+          const name = await askText(x, y, `New method in ${n.name}`);
+          if (name) refactor('addMethod', name);
+        },
+      });
+    }
+    if (can('safeDelete')) entries.push({ label: index?.isUnused(id) ? 'Safe delete… (unused)' : 'Safe delete…', run: () => refactor('safeDelete') });
+  }
+  if (isMethod && inCode && (caps.breakpoints || (caps.comments && comparison?.mode === 'pr'))) {
+    entries.push('separator');
+    if (caps.breakpoints) {
+      entries.push({ label: breakpoints.has(id) ? 'Remove breakpoint' : 'Add breakpoint', hint: 'Ctrl+F8', run: () => host.send({ type: 'breakpoint', nodeId: id }) });
+    }
+    if (caps.comments && comparison?.mode === 'pr') {
+      entries.push({
+        label: 'Comment on the pull request…',
+        run: async () => {
+          const body = await askText(x, y, `Review comment on ${n.name}() (posted to GitHub)`);
+          if (body) host.send({ type: 'comment', nodeId: id, body });
+        },
+      });
+    }
+  }
+  return entries;
+}
+
+cy.on('cxttap', 'node', (e) => {
+  const id = (e.target as NodeSingular).id();
+  highlight(id);
+  const ev = e.originalEvent as MouseEvent;
+  showMenu(ev.clientX, ev.clientY, nodeMenu(id, ev.clientX, ev.clientY));
+});
+
+cy.on('cxttap', (e) => { if (e.target === cy) closeMenu(); });
+
+cy.on('tap', 'node', (e) => {
+  lineClick = null;
+  if (pathFrom) return finishPath(e.target.id());
+  clearPath();
+  highlight(e.target.id());
+  previewCode(e.target.id());
+});
+cy.on('tap', (e) => { if (e.target === cy) { lineClick = null; clearPath(); highlight(null); } });
+cy.on('tap', 'edge', (e) => openLine(e.target as EdgeSingular));
+cy.on('mouseover', 'edge', (e) => {
+  const edge = e.target as EdgeSingular;
+  edge.addClass('hover');
+  const calls = ((edge.data('sites') as CallSite[] | undefined) ?? []).length;
+  const what = calls ? `${calls === 1 ? '1 call' : `${calls} calls`} · click to open` : `${edge.data('kind')} · click to open`;
+  updateStatus(`${lineLabel(edge)} · ${what}`);
+});
+cy.on('mouseout', 'edge', (e) => {
+  if (!(e.target as EdgeSingular).hasClass('hl')) (e.target as EdgeSingular).removeClass('hover');
+  updateStatus();
+});
 cy.on('dbltap', 'node', (e) => {
   const n = e.target as NodeSingular;
   if (n.data('kind') === 'package' && state.level === 'packages') {
@@ -626,13 +1175,20 @@ cy.on('mouseout', 'node', () => {
   cy.edges('.hover').removeClass('hover');
   updateStatus();
 });
+// A dragged box leaves ELK's routes behind: its edges go back to plain curves until the next layout.
+// 'drag' rather than 'grab': a box is grabbed by every click, but only dragged when it moves.
+cy.on('drag', 'node', (e) => {
+  const n = e.target as NodeSingular;
+  unroute(n.union(n.descendants()).connectedEdges());
+});
 
 function readEdgeMode(): EdgeMode {
   try {
     const saved = localStorage.getItem('codemap.edges');
     if (saved === 'all' || saved === 'faint' || saved === 'selected') return saved;
   } catch { /* storage may be unavailable */ }
-  return 'faint';
+  // Lines are routed apart (see layout.ts), so showing them all stays readable.
+  return 'all';
 }
 
 /** " · changes since main @1a2b3c4d · 3 files", or the reason comparing failed. */
@@ -768,7 +1324,7 @@ function currentFrameRep(): string | undefined {
 function applyStack() {
   cy.remove(cy.$('.stack-link'));
   cy.$('.stack, .stack-top, .stack-edge').removeClass('stack stack-top stack-edge');
-  if (!debugStack || !index) return;
+  if (!debugStack || !index) { $('callout').hidden = true; return; }
   const ix = index;
   const level = drawLevel(ix, state);
   const reps = debugStack.frames.map((f) => (f.nodeId && ix.nodes.has(f.nodeId) ? ix.repAt(level, f.nodeId) : undefined));
@@ -792,6 +1348,7 @@ function applyStack() {
   if (links.length) cy.add(links);
   const cur = currentFrameRep();
   if (cur) cy.getElementById(cur).addClass('stack-top');
+  placeCallout();
 }
 
 /** The Stack panel: frames innermost first; runs of library frames fold into one line. */
@@ -804,6 +1361,17 @@ function renderStack() {
   }
   const s = debugStack;
   let html = `<h3>Call stack</h3><p class="summary">Paused in thread “${esc(s.thread)}”${s.session ? ` · ${esc(s.session)}` : ''}</p>`;
+  if (caps.debugControls) {
+    html += `<div class="debug-controls">
+      <button data-debug="resume" title="Resume (F9)">▶ Resume</button>
+      <button data-debug="stepOver" title="Step over (F8)">Step over</button>
+      <button data-debug="stepInto" title="Step into (F7)">Step into</button>
+      <button data-debug="stepOut" title="Step out (Shift+F8)">Step out</button></div>`;
+  }
+  const vars = s.frames[s.current]?.variables;
+  if (vars?.length) {
+    html += `<div class="vars">${vars.map((v) => `<div class="var"><span class="vn">${esc(v.name)}</span> = <span class="vv" title="${esc(v.type ?? '')}">${esc(v.value)}</span></div>`).join('')}</div>`;
+  }
   let libRun = 0;
   const flush = () => {
     if (libRun) html += `<div class="frame lib">⋯ ${libRun} library frame${libRun === 1 ? '' : 's'}</div>`;
@@ -823,3 +1391,172 @@ function renderStack() {
   panel.hidden = false;
   updateSide();
 }
+
+// ---------------------------------------------------------------- breakpoints, review comments: marks on the boxes
+
+let breakpoints = new Set<string>();
+let comments: ReviewComment[] = [];
+
+function setBreakpoints(ids: string[]) {
+  breakpoints = new Set(ids);
+  applyMarks();
+}
+
+function setComments(list: ReviewComment[], error?: string) {
+  comments = list;
+  if (error) showNotice(error, true);
+  applyMarks();
+  renderInspector();
+}
+
+/** Breakpoint dots and review-comment counts on the boxes; re-applied after every redraw. */
+function applyMarks() {
+  if (!index) return;
+  const level = drawLevel(index, state);
+  cy.nodes('.breakpoint').removeClass('breakpoint');
+  for (const id of breakpoints) {
+    const rep = index.repAt(level, id);
+    if (rep) cy.getElementById(rep).addClass('breakpoint');
+  }
+  const counts = new Map<string, number>();
+  for (const c of comments) {
+    const rep = c.nodeId ? index.repAt(level, c.nodeId) : undefined;
+    if (rep && !c.replyTo) counts.set(rep, (counts.get(rep) ?? 0) + 1);
+  }
+  cy.nodes().forEach((n) => {
+    if (n.isParent() && !counts.has(n.id())) return;
+    const base = n.data('baseLabel') ?? n.data('label');
+    const count = counts.get(n.id());
+    n.data({ baseLabel: base, label: count ? `${base}  💬${count}` : base });
+  });
+}
+
+function commentSection(n: GraphNode): string {
+  const own = comments.filter((c) => c.nodeId === n.id);
+  if (!own.length) return '';
+  const byThread = own.filter((c) => !c.replyTo);
+  const replies = (id: number) => comments.filter((c) => c.replyTo === id);
+  const one = (c: ReviewComment, reply = false) => `<div class="comment${reply ? ' reply' : ''}">
+    <div class="who">${esc(c.author ?? 'someone')}${c.line ? ` · line ${c.line}` : ''}${c.url ? ` · <a data-url="${esc(c.url)}">GitHub</a>` : ''}</div>
+    <div class="body">${esc(c.body)}</div></div>`;
+  return `<div class="sec">Review comments (${own.length})</div>${byThread.map((c) => one(c) + replies(c.id).map((r) => one(r, true)).join('')).join('')}`;
+}
+
+// ---------------------------------------------------------------- tests that reach the changes
+
+let tests: { list: TestRef[]; error?: string; loading?: boolean } | null = null;
+
+function setTests(list: TestRef[], error?: string) {
+  tests = { list, error };
+  renderChanges();
+}
+
+/** The Changes panel's tests: which tests reach the changes, and which changes no test reaches. */
+function testsSection(): string {
+  if (!caps.tests || !index) return '';
+  if (!tests) return '<div class="tests"><button data-act="tests" title="Find the tests that call the changed methods, directly or through their callers">Find tests for these changes</button></div>';
+  if (tests.loading) return '<div class="tests"><p class="meta">Looking for tests…</p></div>';
+  if (tests.error) return `<div class="tests"><p class="meta">${esc(tests.error)}</p></div>`;
+  const reached = new Set(tests.list.flatMap((t) => t.reaches));
+  const untested = [...index.changedMethods].filter((m) => index!.nodes.get(m)?.diff !== 'removed' && !reached.has(m));
+  let html = `<div class="tests"><div class="sec">Tests to run (${tests.list.length})</div>`;
+  html += tests.list.length
+    ? tests.list.map((t, i) => `<div class="item test" data-test="${i}" title="Double-click to open">🧪 ${esc(t.name)}</div>`).join('')
+    : '<p class="meta">No test reaches these changes.</p>';
+  if (untested.length) {
+    html += `<div class="sec">Not reached by any test (${untested.length})</div>`;
+    html += untested.map((m) => `<div class="item fn untested" data-id="${esc(m)}">${esc(index!.nodes.get(m)?.name ?? m)}()</div>`).join('');
+  }
+  return html + '</div>';
+}
+
+$('side').addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  if (target.closest('[data-act="tests"]')) {
+    tests = { list: [], loading: true };
+    renderChanges();
+    host.send({ type: 'tests' });
+    return;
+  }
+  const debug = target.closest<HTMLElement>('[data-debug]');
+  if (debug) host.send({ type: 'debug', action: debug.dataset.debug as 'resume' | 'stepOver' | 'stepInto' | 'stepOut' });
+  const url = target.closest<HTMLElement>('[data-url]')?.dataset.url;
+  if (url) host.send({ type: 'openUrl', url });
+}, true);
+$('side').addEventListener('dblclick', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-test]');
+  const test = t && tests?.list[Number(t.dataset.test)];
+  if (test) openAt(test.fileUrl, test.offset);
+});
+
+// ---------------------------------------------------------------- variables beside the paused box
+
+/** The selected frame's first few variables, in a callout next to its box on the map. */
+function placeCallout() {
+  const callout = $('callout');
+  const vars = debugStack?.frames[debugStack.current]?.variables;
+  const rep = currentFrameRep();
+  const node = rep ? cy.getElementById(rep) : cy.collection();
+  if (!vars?.length || node.empty()) {
+    callout.hidden = true;
+    return;
+  }
+  const shown = vars.slice(0, CALLOUT_VARIABLES);
+  callout.innerHTML = shown.map((v) => `<div><span class="vn">${esc(v.name)}</span> = ${esc(v.value)}</div>`).join('') +
+    (vars.length > shown.length ? `<div class="more">+${vars.length - shown.length} more in the Call stack panel</div>` : '');
+  const bb = node.renderedBoundingBox({ includeLabels: false });
+  callout.hidden = false;
+  callout.style.left = `${Math.round(bb.x2 + 10)}px`;
+  callout.style.top = `${Math.round(bb.y1)}px`;
+}
+const CALLOUT_VARIABLES = 6;
+cy.on('viewport position', () => { if (!$('callout').hidden || debugStack) placeCallout(); });
+
+/** "reads x, y · writes z" for a method, when it touches any fields. */
+function fieldUse(ix: GraphIndex, methodId: string): string {
+  const of = (kind: string) => ix.graph.edges.filter((e) => e.kind === kind && e.source === methodId).map((e) => ref(e.target));
+  const reads = of('reads');
+  const writes = of('writes');
+  return (reads.length ? `<div class="rel"><span class="lbl">reads</span>${reads.join('')}</div>` : '') +
+    (writes.length ? `<div class="rel"><span class="lbl">writes</span>${writes.join('')}</div>` : '');
+}
+
+// ---------------------------------------------------------------- Show ▾
+
+$('show-button').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const panel = $('show-panel');
+  panel.hidden = !panel.hidden;
+  $('show-button').classList.toggle('active', !panel.hidden);
+});
+const closeShow = () => { $('show-panel').hidden = true; $('show-button').classList.remove('active'); };
+// Capture phase: the map's canvas swallows the mouse events it handles.
+document.addEventListener('pointerdown', (e) => { if (!(e.target as HTMLElement).closest('.popover-wrap')) closeShow(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeShow(); }, true);
+
+// ---------------------------------------------------------------- code in the editor
+
+/** A changed box offers the IDE's diff viewer, at the box, against the base revision. */
+function diffSection(n: GraphNode): string {
+  if (!caps.diff || !n.diff || !comparison || comparison.mode === 'off') return '';
+  const what = n.diff === 'removed' ? 'what was removed' : n.diff === 'added' ? 'the new code' : 'what changed';
+  return `<p class="meta"><button data-act="diff" data-id="${esc(n.id)}" title="Open the IDE's diff viewer at this ${n.kind}">Show diff</button> to see ${what}.</p>`;
+}
+
+function showDiff(id: string) {
+  if (host.kind === 'browser') updateStatus(`Would show the diff for ${id}`);
+  else host.send({ type: 'diff', nodeId: id });
+}
+
+/** Single click: the code appears in the editor while the map keeps focus (Show ▾ › Open code on click). */
+function previewCode(id: string) {
+  const n = index?.nodes.get(id);
+  if (!n?.fileUrl || !$<HTMLInputElement>('open-on-click').checked || n.kind === 'package') return;
+  if (host.kind === 'browser') updateStatus(`Would show ${n.name} in the editor`);
+  else host.send({ type: 'navigate', fileUrl: n.fileUrl, offset: n.offset ?? 0, focus: false });
+}
+
+$('side').addEventListener('click', (e) => {
+  const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act="diff"]');
+  if (act?.dataset.id) { e.stopPropagation(); showDiff(act.dataset.id); }
+}, true);

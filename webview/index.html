@@ -12,17 +12,32 @@
         <button data-level="classes" title="Classes grouped by package">Classes</button>
         <button data-level="methods" title="Method call graph">Methods</button>
       </div>
-      <label class="toggle" title="Classes view: draw each class as a box of its methods, with method-level calls">
-        <input type="checkbox" id="show-methods" checked /> Methods in classes
-      </label>
-      <label class="toggle" title="How call lines are drawn: all, faint until you hover or select, or only for the hovered/selected node">
-        Lines
-        <select id="edges">
-          <option value="all">All</option>
-          <option value="faint">Faint</option>
-          <option value="selected">On select</option>
-        </select>
-      </label>
+      <span class="popover-wrap">
+        <button id="show-button" title="What the map draws and how it follows the editor">Show ▾</button>
+        <div id="show-panel" class="popover" hidden>
+          <label title="Classes view: draw each class as a box of its methods, with method-level calls">
+            <input type="checkbox" id="show-methods" checked /> Methods in classes
+          </label>
+          <label title="Draw each class's fields, with lines from the methods that read (dotted) and write (solid) them">
+            <input type="checkbox" id="show-fields" /> Fields
+          </label>
+          <label title="How call lines are drawn: all, faint until you hover or select, or only for the hovered/selected node">
+            Lines
+            <select id="edges">
+              <option value="all">All</option>
+              <option value="faint">Faint</option>
+              <option value="selected">On select</option>
+            </select>
+          </label>
+          <hr />
+          <label title="Clicking a method or class shows its code in the editor, without leaving the map">
+            <input type="checkbox" id="open-on-click" checked /> Open code on click
+          </label>
+          <label title="Highlight the declaration under the editor caret">
+            <input type="checkbox" id="follow" checked /> Follow caret
+          </label>
+        </div>
+      </span>
       <label class="toggle" title="What to mark as changed: nothing, uncommitted edits, everything on this branch since it left the default branch, or the checked-out pull request against its target branch">
         Compare
         <select id="compare">
@@ -47,22 +62,27 @@
       </label>
       <div id="scope"></div>
       <span class="spacer"></span>
-      <input id="search" type="search" placeholder="Search  /" autocomplete="off" />
-      <label class="toggle" title="Highlight the declaration under the editor caret">
-        <input type="checkbox" id="follow" checked /> Follow caret
-      </label>
+      <span class="search-wrap">
+        <input id="search" type="search" placeholder="Go to symbol  /" autocomplete="off" title="Find a package, class or method by name (/ or Ctrl+N); ↑↓ to pick, Enter to jump" />
+        <div id="goto" hidden></div>
+      </span>
       <button id="drill" title="Drill into the selection (Enter)">Drill in</button>
       <button id="up" title="Up one level (Backspace)">Up</button>
       <button id="fit" title="Fit to view (F)">Fit</button>
       <button id="relayout" title="Run the layout again">Layout</button>
       <button id="refresh" title="Rebuild the map from scratch">Rebuild</button>
+      <button id="views" title="Saved views: come back to a slice of the map, such as &quot;checkout flow&quot;">Views</button>
+      <button id="side-toggle" title="Show or hide the side panel (changes, inspector, call stack)">Panel</button>
     </header>
     <div id="body">
       <main>
         <div id="graph"></div>
         <div id="hint" hidden></div>
+        <div id="callout" hidden></div>
+        <div id="banner" hidden></div>
         <div id="prs" hidden></div>
       </main>
+      <div id="splitter" title="Drag to resize the side panel" hidden></div>
       <aside id="side" hidden>
         <section id="stack" hidden></section>
         <section id="inspector" hidden></section>
@@ -76,9 +96,19 @@
       <span class="spacer"></span>
       <span class="legend">
         <i class="sw added"></i>Added <i class="sw modified"></i>Modified <i class="sw removed"></i>Removed
-        <i class="sw up"></i>Callers (up) <i class="sw down"></i>Callees (down)
-        <i class="sw entry"></i>Entry point
+        <span title="Code that calls a change, directly or further up the call stack: it may behave differently now"><i class="sw up"></i>Calls a change</span>
+        <span title="Code a change calls: unchanged, but the changed code depends on it"><i class="sw down"></i>Called by a change</span>
+        <i class="sw entry"></i>Entry point <i class="sw unused"></i>Unused
         <i class="sw stack"></i>Call stack
+      </span>
+      <span class="legend lines" title="What the lines mean">
+        <svg class="ln"><line x1="1" y1="5" x2="15" y2="5"/><path class="fill" d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Calls
+        <svg class="ln"><line x1="1" y1="5" x2="15" y2="5"/><path d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Extends
+        <svg class="ln"><line x1="1" y1="5" x2="15" y2="5" stroke-dasharray="4 2"/><path d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Implements
+        <svg class="ln"><line x1="1" y1="5" x2="15" y2="5" stroke-dasharray="1 2"/><path d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Overrides
+        <svg class="ln"><line x1="1" y1="5" x2="16" y2="5" stroke-dasharray="1 2"/><circle class="fill" cx="18.5" cy="5" r="2.5"/></svg>Reads
+        <svg class="ln"><line x1="1" y1="5" x2="16" y2="5"/><rect class="fill" x="16" y="2.5" width="5" height="5"/></svg>Writes
+        <svg class="ln removed"><line x1="1" y1="5" x2="15" y2="5" stroke-dasharray="4 2"/><path class="fill" d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Removed call
       </span>
     </footer>
     <script type="module" src="/src/main.ts"></script>

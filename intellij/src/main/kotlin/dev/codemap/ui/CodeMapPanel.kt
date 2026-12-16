@@ -31,10 +31,14 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.UIUtil
 import dev.codemap.debug.DebugStack
 import dev.codemap.debug.DebugStackSnapshot
-import dev.codemap.extract.Ids
+import dev.codemap.extract.LanguageSupport
 import dev.codemap.git.CompareMode
 import dev.codemap.model.CodeGraph
+import dev.codemap.service.CodeActions
 import dev.codemap.service.CodeMapService
+import com.intellij.ide.util.PropertiesComponent
+import com.intellij.xdebugger.breakpoints.XBreakpoint
+import com.intellij.xdebugger.breakpoints.XBreakpointListener
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.CefSettings
@@ -61,6 +65,58 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
     /** The paused debugger's call stack, drawn over the map. */
     private val debugStack = DebugStack(project, this) { stack -> sendStack(stack) }
+
+    /** Peek, refactorings, breakpoints, tests and review comments for the page. */
+    private val actions = CodeActions(project)
+
+    // ------------------------------------------------------------ per-project storage (saved views...)
+
+    private fun readStore(): Map<String, String> {
+        val raw = PropertiesComponent.getInstance(project).getValue(STORE_KEY) ?: return emptyMap()
+        return runCatching { JsonParser.parseString(raw).asJsonObject.entrySet().associate { it.key to it.value.asString } }.getOrDefault(emptyMap())
+    }
+
+    private fun writeStore(key: String, value: String?) {
+        val all = readStore().toMutableMap()
+        if (value == null) all.remove(key) else all[key] = value
+        PropertiesComponent.getInstance(project).setValue(STORE_KEY, gson.toJson(all))
+    }
+
+    // ------------------------------------------------------------ breakpoints and review comments
+
+    private val breakpointAlarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
+
+    private fun sendBreakpoints() {
+        breakpointAlarm.cancelAllRequests()
+        breakpointAlarm.addRequest({
+            ReadAction.nonBlocking<List<String>> { actions.breakpointNodes() }
+                .inSmartMode(project)
+                .expireWith(this)
+                .submit(AppExecutorUtil.getAppExecutorService())
+                .onSuccess { post(mapOf("type" to "breakpoints", "nodeIds" to it)) }
+        }, 100)
+    }
+
+    /** The PR the comments were last read for, and when: they are re-read at most once a minute. */
+    @Volatile
+    private var commentsFor: Pair<Int, Long>? = null
+
+    private fun fetchComments(force: Boolean = false) {
+        val pr = service.graph?.comparison?.pr
+        if (pr == null) {
+            if (commentsFor != null) post(mapOf("type" to "comments", "comments" to emptyList<Any>()))
+            commentsFor = null
+            return
+        }
+        val last = commentsFor
+        if (!force && last != null && last.first == pr.number && System.currentTimeMillis() - last.second < COMMENTS_TTL_MS) return
+        commentsFor = pr.number to System.currentTimeMillis()
+        val root = service.repoRoot() ?: return
+        background {
+            val (list, error) = actions.comments(root, pr.number)
+            post(mapOf("type" to "comments", "comments" to list, "error" to error))
+        }
+    }
 
     val component: JComponent get() = browser.component
 
@@ -102,6 +158,11 @@ class CodeMapPanel(private val project: Project) : Disposable {
         ApplicationManager.getApplication().messageBus.connect(this)
             .subscribe(LafManagerListener.TOPIC, LafManagerListener { sendTheme() })
         listenToEditor()
+        project.messageBus.connect(this).subscribe(XBreakpointListener.TOPIC, object : XBreakpointListener<XBreakpoint<*>> {
+            override fun breakpointAdded(breakpoint: XBreakpoint<*>) = sendBreakpoints()
+            override fun breakpointRemoved(breakpoint: XBreakpoint<*>) = sendBreakpoints()
+            override fun breakpointChanged(breakpoint: XBreakpoint<*>) = sendBreakpoints()
+        })
     }
 
     // ------------------------------------------------------------ page → IDE
@@ -114,8 +175,14 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 sendTheme()
                 service.graph?.let(::sendGraph)
                 debugStack.last?.let(::sendStack)
+                post(CAPABILITIES)
+                post(mapOf("type" to "stored", "data" to readStore()))
+                sendBreakpoints()
             }
-            "navigate" -> navigate(msg.str("fileUrl") ?: return, msg.get("offset")?.asInt ?: 0)
+            "navigate" -> navigate(
+                msg.str("fileUrl") ?: return, msg.get("offset")?.asInt ?: 0, msg.get("line")?.takeIf { it.isJsonPrimitive }?.asInt,
+                focus = msg.get("focus")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true,
+            )
             "refresh" -> service.refresh()
             "compare" -> service.setCompareMode(CompareMode.of(msg.str("mode")))
             "listPrs" -> background {
@@ -129,17 +196,54 @@ class CodeMapPanel(private val project: Project) : Disposable {
                     post(mapOf("type" to "notice", "text" to (error ?: "Checked out PR #$number"), "error" to (error != null)))
                 }
             }
-            "log" -> thisLogger().warn("CodeMap page error: ${msg.str("text")}")
+            "store" -> writeStore(msg.str("key") ?: return, msg.str("value"))
+            "diff" -> ApplicationManager.getApplication().invokeLater {
+                actions.showDiff(msg.str("nodeId") ?: return@invokeLater)?.let { post(mapOf("type" to "notice", "text" to it, "error" to true)) }
+            }
+            "refactor" -> {
+                val action = msg.str("action") ?: return
+                val id = msg.str("nodeId") ?: return
+                ApplicationManager.getApplication().invokeLater {
+                    val error = runCatching { actions.refactor(action, id, msg.str("name"), msg.str("targetId")) }
+                        .getOrElse { e -> thisLogger().warn("CodeMap refactoring failed", e); e.message ?: "Refactoring failed" }
+                    if (error != null) post(mapOf("type" to "notice", "text" to error, "error" to true))
+                }
+            }
+            "breakpoint" -> ApplicationManager.getApplication().invokeLater {
+                actions.toggleBreakpoint(msg.str("nodeId") ?: return@invokeLater)?.let { post(mapOf("type" to "notice", "text" to it, "error" to true)) }
+            }
+            "debug" -> ApplicationManager.getApplication().invokeLater { actions.debug(msg.str("action") ?: return@invokeLater) }
+            "tests" -> ReadAction.nonBlocking<List<Map<String, Any>>> { actions.tests() }
+                .inSmartMode(project)
+                .expireWith(this)
+                .submit(AppExecutorUtil.getAppExecutorService())
+                .onSuccess { post(mapOf("type" to "tests", "tests" to it)) }
+                .onError { e -> post(mapOf("type" to "tests", "tests" to emptyList<Any>(), "error" to "Finding tests failed: ${e.message}")) }
+            "comment" -> {
+                val id = msg.str("nodeId") ?: return
+                val body = msg.str("body") ?: return
+                val pr = service.graph?.comparison?.pr ?: return
+                val root = service.repoRoot() ?: return
+                background {
+                    val error = actions.postComment(root, pr.number, id, body)
+                    post(mapOf("type" to "notice", "text" to (error ?: "Comment posted to PR #${pr.number}"), "error" to (error != null)))
+                    if (error == null) fetchComments(force = true)
+                }
+            }
+            "log" -> if (msg.str("level") == "info") thisLogger().info("CodeMap page: ${msg.str("text")}")
+                else thisLogger().warn("CodeMap page error: ${msg.str("text")}")
             "openUrl" ->msg.str("url")?.takeIf { it.startsWith("https://") }?.let(BrowserUtil::browse)
             else -> thisLogger().debug("Unknown CodeMap message: $raw")
         }
     }
 
-    private fun navigate(fileUrl: String, offset: Int) {
+    private fun navigate(fileUrl: String, offset: Int, line: Int? = null, focus: Boolean = true) {
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) return@invokeLater
             val file = VirtualFileManager.getInstance().findFileByUrl(fileUrl) ?: return@invokeLater
-            OpenFileDescriptor(project, file, offset).navigate(true)
+            val descriptor = if (line != null) OpenFileDescriptor(project, file, line - 1, 0) else OpenFileDescriptor(project, file, offset)
+            // Without focus the editor shows the code while the map keeps the keyboard (a click on a box).
+            descriptor.navigate(focus)
         }
     }
 
@@ -154,7 +258,12 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
     // ------------------------------------------------------------ IDE → page
 
-    private fun sendGraph(graph: CodeGraph) = post(mapOf("type" to "graph", "graph" to graph))
+    private fun sendGraph(graph: CodeGraph) {
+        post(mapOf("type" to "graph", "graph" to graph))
+        // Node ids may have changed (an edit, a rename): re-place the breakpoints and comments.
+        sendBreakpoints()
+        fetchComments()
+    }
 
     private fun sendStack(stack: DebugStackSnapshot?) = post(mapOf("type" to "stack", "stack" to stack))
 
@@ -200,7 +309,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
             val offset = editor.caretModel.offset
             ReadAction.nonBlocking<String?> {
                 val file = PsiDocumentManager.getInstance(project).getPsiFile(document) ?: return@nonBlocking null
-                file.findElementAt(offset)?.let(Ids::enclosing)
+                file.findElementAt(offset)?.let(LanguageSupport::enclosing)
             }
                 .inSmartMode(project)
                 .coalesceBy(this, "caret")
@@ -214,6 +323,14 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
     private companion object {
         const val CARET_DEBOUNCE_MS = 250
+        const val STORE_KEY = "codemap.ui.store"
+        const val COMMENTS_TTL_MS = 60_000L
+
+        /** What the page may offer: everything the IDE side implements. */
+        val CAPABILITIES = mapOf(
+            "type" to "capabilities", "refactor" to listOf("rename", "move", "safeDelete", "addMethod"),
+            "breakpoints" to true, "debugControls" to true, "comments" to true, "tests" to true, "diff" to true,
+        )
 
         fun Color.hex() = String.format("#%02x%02x%02x", red, green, blue)
         fun JsonObject.str(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive }?.asString

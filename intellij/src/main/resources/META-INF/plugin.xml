@@ -13,6 +13,17 @@
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.java</depends>
+    <!-- Python files are mapped when the Python plugin is installed. -->
+    <depends optional="true" config-file="codemap-python.xml">PythonCore</depends>
+
+    <extensionPoints>
+        <!-- One per language: which files it maps and how. See dev.codemap.extract.LanguageSupport. -->
+        <extensionPoint qualifiedName="dev.codemap.language" interface="dev.codemap.extract.LanguageSupport" dynamic="true"/>
+    </extensionPoints>
+
+    <extensions defaultExtensionNs="dev.codemap">
+        <language implementation="dev.codemap.extract.JvmSupport"/>
+    </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="CodeMap"

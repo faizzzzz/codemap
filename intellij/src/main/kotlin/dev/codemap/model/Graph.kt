@@ -8,12 +8,16 @@ object Kinds {
     const val INTERFACE = "interface"
     const val ENUM = "enum"
     const val METHOD = "method"
+    const val FIELD = "field"
 
     const val CALLS = "calls"
     const val EXTENDS = "extends"
     const val IMPLEMENTS = "implements"
     /** From an implementing/overriding method to the method it overrides. */
     const val OVERRIDES = "overrides"
+    /** From a method to a field it reads or writes. */
+    const val READS = "reads"
+    const val WRITES = "writes"
 }
 
 data class GraphNode(
@@ -37,12 +41,19 @@ data class GraphEdge(
     val kind: String,
     val weight: Int = 1,
     val diff: String? = null,
+    /** Where the calls are made, so clicking the line can open them; at most [MAX_SITES]. */
+    val sites: List<CallSite>? = null,
 ) {
     companion object {
-        fun of(source: String, target: String, kind: String, weight: Int = 1) =
-            GraphEdge("$kind:$source->$target", source, target, kind, weight)
+        const val MAX_SITES = 50
+
+        fun of(source: String, target: String, kind: String, weight: Int = 1, sites: List<CallSite>? = null) =
+            GraphEdge("$kind:$source->$target", source, target, kind, weight, sites = sites?.ifEmpty { null })
     }
 }
+
+/** One place in the code where a relation occurs: a call, or a reference to a function. */
+data class CallSite(val fileUrl: String, val offset: Int)
 
 /** A GitHub pull request, as `gh` describes it. */
 data class PullRequest(
@@ -64,7 +75,7 @@ data class Comparison(
     val label: String = "",
     /** Abbreviated base commit. */
     val base: String? = null,
-    /** Changed Java/Kotlin files. */
+    /** Changed source files that are on the map. */
     val files: Int = 0,
     val error: String? = null,
     /** The pull request being reviewed, in "pr" mode. */

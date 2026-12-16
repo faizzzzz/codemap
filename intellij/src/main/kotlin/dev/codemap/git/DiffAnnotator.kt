@@ -11,6 +11,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiManager
 import dev.codemap.extract.GraphExtractor
 import dev.codemap.extract.Ids
+import dev.codemap.extract.LanguageSupport
 import dev.codemap.model.CodeGraph
 import dev.codemap.model.Comparison
 import dev.codemap.model.GraphNode
@@ -113,8 +114,9 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
             }
 
             if (f.baseText != null && !deletedBaseLines.isEmpty) {
-                val fileName = f.basePath.substringAfterLast('/')
-                for (b in BaseDeclarations.parse(project, fileName, base)) {
+                val basePath = "${snap.root}/${f.basePath}"
+                val baseDecls = LanguageSupport.forPath(basePath)?.baseDeclarations(project, basePath, base).orEmpty()
+                for (b in baseDecls) {
                     val nonBlank = b.endLine - b.startLine + 1 - blankBase.count(b.startLine, b.endLine)
                     if (nonBlank == 0 || deletedBaseLines.count(b.startLine, b.endLine) != nonBlank) continue
                     val pkgId = Ids.pkg(b.pkg)
@@ -174,7 +176,13 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
     private companion object {
         fun methodKey(ownerQName: String, name: String) = "$ownerQName#$name"
 
-        fun looksLikeTest(path: String) = path.contains("/test/") || path.startsWith("test/")
+        /** Java/Kotlin test folders, and Python test files by pytest's naming rules. */
+        fun looksLikeTest(path: String): Boolean {
+            val p = "/$path"
+            val name = p.substringAfterLast('/')
+            return p.contains("/test/") || p.contains("/tests/") ||
+                (name.endsWith(".py") && (name.startsWith("test_") || name.endsWith("_test.py") || name == "conftest.py"))
+        }
 
         /** Lines that are empty or whitespace only (0-based). */
         fun blankLines(text: String): BitSet {

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { CodeGraph, EdgeKind, GraphEdge, GraphNode } from '../../webview/src/model';
+import type { CallSite, CodeGraph, EdgeKind, GraphEdge, GraphNode } from '../../webview/src/model';
 import { declarations, type Decl } from './symbols';
 
 /** Where a call or supertype points: resolved against current declarations when the graph is assembled. */
@@ -18,7 +18,7 @@ interface FileEntry {
   pkgName: string;
   decls: Decl[];
   /** method id → outgoing calls; null until computed. */
-  calls: Map<string, Array<{ to: Target; weight: number }>> | null;
+  calls: Map<string, Array<{ to: Target; weight: number; at: number[] }>> | null;
   /** class id → supertypes; null until computed. */
   supers: Map<string, Target[]> | null;
 }
@@ -97,7 +97,8 @@ export class GraphBuilder {
   }
 
   private async relations(f: FileEntry) {
-    const calls = new Map<string, Array<{ to: Target; weight: number }>>();
+    const calls = new Map<string, Array<{ to: Target; weight: number; at: number[] }>>();
+    const lines = lineStarts(f.text);
     const supers = new Map<string, Target[]>();
     for (const d of f.decls) {
       try {
@@ -105,7 +106,12 @@ export class GraphBuilder {
           const items = await vscode.commands.executeCommand<vscode.CallHierarchyItem[]>('vscode.prepareCallHierarchy', f.uri, d.selection);
           if (!items?.length) continue;
           const out = await vscode.commands.executeCommand<vscode.CallHierarchyOutgoingCall[]>('vscode.provideOutgoingCalls', items[0]);
-          calls.set(d.id, (out ?? []).map((c) => ({ to: target(c.to.uri, c.to.selectionRange.start), weight: Math.max(1, c.fromRanges.length) })));
+          calls.set(d.id, (out ?? []).map((c) => ({
+            to: target(c.to.uri, c.to.selectionRange.start),
+            weight: Math.max(1, c.fromRanges.length),
+            // Where the calls are made in this file, for opening them from the line on the map.
+            at: c.fromRanges.map((r) => (lines[r.start.line] ?? 0) + r.start.character),
+          })));
         } else if (!d.module) {
           const items = await vscode.commands.executeCommand<vscode.TypeHierarchyItem[]>('vscode.prepareTypeHierarchy', f.uri, d.selection);
           if (!items?.length) continue;
@@ -164,19 +170,20 @@ export class GraphBuilder {
     };
 
     const edges = new Map<string, GraphEdge>();
-    const add = (source: string, targetId: string, kind: EdgeKind, weight: number) => {
+    const add = (source: string, targetId: string, kind: EdgeKind, weight: number, sites: CallSite[] = []) => {
       if (source === targetId) return;
       const id = `${kind}:${source}->${targetId}`;
-      const e = edges.get(id);
+      let e = edges.get(id);
       if (e) e.weight += weight;
-      else edges.set(id, { id, source, target: targetId, kind, weight });
+      else edges.set(id, (e = { id, source, target: targetId, kind, weight }));
+      if (sites.length) e.sites = [...(e.sites ?? []), ...sites].slice(0, MAX_SITES);
     };
     const kindOf = new Map(nodes.map((n) => [n.id, n.kind]));
     for (const f of this.files.values()) {
       for (const [from, calls] of f.calls ?? []) {
         for (const c of calls) {
           const to = find(c.to, true);
-          if (to) add(from, to.id, 'calls', c.weight);
+          if (to) add(from, to.id, 'calls', c.weight, c.at.map((offset) => ({ fileUrl: f.uri.toString(), offset })));
         }
       }
       for (const [from, sups] of f.supers ?? []) {
@@ -203,4 +210,14 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
     while (next < items.length) await fn(items[next++]);
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/** Call sites kept per edge, as in the IntelliJ plugin. */
+const MAX_SITES = 50;
+
+/** The offset where each line of [text] starts. */
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return starts;
 }

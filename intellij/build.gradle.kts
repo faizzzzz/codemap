@@ -20,9 +20,12 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        intellijIdeaCommunity("2025.1")
+        intellijIdeaCommunity("2025.1.7.2")
         // Java PSI + UAST. Kotlin files are read through UAST, which the bundled Kotlin plugin provides at runtime.
         bundledPlugin("com.intellij.java")
+        // Python PSI, an optional dependency: CodeMap maps Python code when the Python plugin is installed.
+        // Its only 2025.1 build on the Marketplace needs 2025.1.7 (251.29188) or later.
+        plugin("PythonCore", "251.29188.72")
     }
     // The platform ships Gson (lib/util-8.jar); compile against it instead of bundling a second copy.
     compileOnly("com.google.code.gson:gson:2.11.0")
@@ -42,6 +45,8 @@ intellijPlatform {
 // Restart the sandbox after rebuilding instead.
 tasks.runIde {
     autoReload = false
+    // Each map is also written here as JSON, for checking the extractors without reading the screen.
+    systemProperty("codemap.dump", layout.buildDirectory.file("codemap-graph.json").get().asFile.absolutePath)
 }
 
 // ---------------------------------------------------------------- shared web UI

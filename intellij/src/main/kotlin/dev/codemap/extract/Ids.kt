@@ -19,6 +19,8 @@ object Ids {
 
     fun cls(psi: PsiClass): String? = psi.qualifiedName?.let { "cls:$it" }
 
+    fun field(f: com.intellij.psi.PsiField): String? = f.containingClass?.qualifiedName?.let { "fld:$it#${f.name}" }
+
     fun method(m: PsiMethod): String? {
         val owner = m.containingClass?.qualifiedName ?: return null
         val params = m.parameterList.parameters.joinToString(",") {

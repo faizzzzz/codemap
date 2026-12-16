@@ -23,7 +23,11 @@ export function sampleGraph(): CodeGraph {
     return id;
   };
   const edge = (kind: EdgeKind, source: string, target: string, diff?: DiffStatus, weight = 1) =>
-    edges.push({ id: `${kind}:${source}->${target}`, source, target, kind, weight, diff });
+    edges.push({
+      id: `${kind}:${source}->${target}`, source, target, kind, weight, diff,
+      // Made-up call sites in the caller, one per call.
+      sites: kind === 'calls' ? Array.from({ length: weight }, (_, i) => ({ fileUrl: `sample://${source.slice(3).split('#')[0]}`, offset: 100 + 40 * i })) : undefined,
+    });
   const call = (s: string, t: string, diff?: DiffStatus, weight = 1) => edge('calls', s, t, diff, weight);
 
   const api = pkg('com.shop.api');

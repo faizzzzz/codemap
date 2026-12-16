@@ -1,9 +1,12 @@
 // The graph schema shared by every host. The Kotlin side mirrors this in
 // intellij/src/main/kotlin/dev/codemap/model/Graph.kt — keep the two in step.
 
-export type NodeKind = 'package' | 'class' | 'interface' | 'enum' | 'method';
-/** `overrides` points from an implementing method to the method it overrides. */
-export type EdgeKind = 'calls' | 'extends' | 'implements' | 'overrides';
+export type NodeKind = 'package' | 'class' | 'interface' | 'enum' | 'method' | 'field';
+/**
+ * `overrides` points from an implementing method to the method it overrides;
+ * `reads` and `writes` from a method to a field it uses.
+ */
+export type EdgeKind = 'calls' | 'extends' | 'implements' | 'overrides' | 'reads' | 'writes';
 /** Set by git-aware hosts (Milestones 3–4); absent means unchanged. */
 export type DiffStatus = 'added' | 'modified' | 'removed';
 
@@ -29,7 +32,15 @@ export interface GraphEdge {
   kind: EdgeKind;
   /** How many times this relation occurs (e.g. call sites). */
   weight: number;
+  /** Where the calls are made, so clicking the line can open them (capped; see MAX_SITES on the host). */
+  sites?: CallSite[];
   diff?: DiffStatus;
+}
+
+/** One place in the code where a relation occurs: a call, or a reference to a function. */
+export interface CallSite {
+  fileUrl: string;
+  offset: number;
 }
 
 export type CompareMode = 'off' | 'head' | 'branch' | 'pr';
@@ -53,7 +64,7 @@ export interface Comparison {
   label: string;
   /** Abbreviated base commit. */
   base?: string;
-  /** Changed Java/Kotlin files. */
+  /** Changed source files that are on the map. */
   files: number;
   error?: string;
   /** The pull request being reviewed, in `pr` mode. */
@@ -80,6 +91,8 @@ export interface StackFrame {
   fileUrl?: string;
   offset?: number;
   line?: number;
+  /** The frame's local variables and parameters, for the selected frame only. */
+  variables?: Variable[];
 }
 
 /** The paused debugger's call stack, innermost frame first. */
@@ -91,6 +104,50 @@ export interface DebugStack {
   session: string;
 }
 
+/** A variable in a paused frame, as the debugger shows it. */
+export interface Variable {
+  name: string;
+  value: string;
+  type?: string;
+}
+
+/** A pull request review comment, placed on the method or class around its line. */
+export interface ReviewComment {
+  id: number;
+  nodeId?: string;
+  path: string;
+  line?: number;
+  body: string;
+  author?: string;
+  url?: string;
+  /** The comment it replies to, for threads. */
+  replyTo?: number;
+}
+
+/** A test that reaches changed code, directly or through the methods that call it. */
+export interface TestRef {
+  name: string;
+  fileUrl: string;
+  offset: number;
+  /** The changed methods it reaches. */
+  reaches: string[];
+}
+
+/** What a host can do beyond showing the map; the UI offers only these. */
+export interface Capabilities {
+  /** Refactorings the IDE runs on a box: rename, move (drop a method on a class), safe delete, add method. */
+  refactor?: Array<'rename' | 'move' | 'safeDelete' | 'addMethod'>;
+  breakpoints?: boolean;
+  /** Step and resume buttons for the paused debugger. */
+  debugControls?: boolean;
+  /** Pull request review comments: read, and write on a box. */
+  comments?: boolean;
+  /** Find the tests that reach the changes. */
+  tests?: boolean;
+  /** Show diff: the IDE's diff viewer for a changed box. */
+  diff?: boolean;
+}
+
 /** Host → UI. */
 export type HostMessage =
   | { type: 'graph'; graph: CodeGraph }
@@ -100,16 +157,36 @@ export type HostMessage =
   /** A one-off outcome to show the user, e.g. of a PR checkout. */
   | { type: 'notice'; text: string; error?: boolean }
   /** The debugger paused (a stack) or resumed (no stack). */
-  | { type: 'stack'; stack?: DebugStack | null };
+  | { type: 'stack'; stack?: DebugStack | null }
+  | ({ type: 'capabilities' } & Capabilities)
+  /** Everything the UI stored for this project (saved views...), sent once after ready. */
+  | { type: 'stored'; data: Record<string, string> }
+  /** Methods with a breakpoint inside them. */
+  | { type: 'breakpoints'; nodeIds: string[] }
+  /** Review comments of the pull request under review; an error when they could not be read. */
+  | { type: 'comments'; comments: ReviewComment[]; error?: string }
+  | { type: 'tests'; tests: TestRef[]; error?: string };
 
 /** UI → host. */
 export type UiMessage =
   | { type: 'ready' }
-  | { type: 'navigate'; fileUrl: string; offset: number }
+  /** Opens the file at [offset], or at [line] (1-based) when given; [focus] false leaves focus on the map. */
+  | { type: 'navigate'; fileUrl: string; offset: number; line?: number; focus?: boolean }
   | { type: 'refresh' }
   | { type: 'compare'; mode: CompareMode }
   | { type: 'listPrs' }
   | { type: 'checkoutPr'; number: number }
   | { type: 'openUrl'; url: string }
   /** A script error in the page, for the host's log. */
-  | { type: 'log'; text: string };
+  | { type: 'log'; text: string; level?: 'info' | 'error' }
+  /** Stores a value for this project; null deletes it. */
+  | { type: 'store'; key: string; value: string | null }
+  /** Opens the IDE's diff viewer: the box's file at the base revision against now, at the box. */
+  | { type: 'diff'; nodeId: string }
+  /** Runs an IDE refactoring: [name] for rename and add method, [targetId] (a class) for move. */
+  | { type: 'refactor'; action: 'rename' | 'move' | 'safeDelete' | 'addMethod'; nodeId: string; name?: string; targetId?: string }
+  | { type: 'breakpoint'; nodeId: string }
+  | { type: 'debug'; action: 'resume' | 'stepOver' | 'stepInto' | 'stepOut' }
+  /** Posts a review comment on the pull request, on the first line of the box's code. */
+  | { type: 'comment'; nodeId: string; body: string }
+  | { type: 'tests' };
