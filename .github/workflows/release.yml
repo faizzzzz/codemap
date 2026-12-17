@@ -20,15 +20,15 @@ jobs:
       HAS_JETBRAINS_TOKEN: ${{ secrets.PUBLISH_TOKEN != '' }}
       HAS_VSCE_TOKEN: ${{ secrets.VSCE_PAT != '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Check the tag matches both versions
         run: |
