@@ -235,7 +235,7 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
         if (methods.length) methods.forEach((m) => visible.set(m.id, 'core'));
         else visible.set(c.id, 'core');
       }
-      if (st.scope.size) addContext(ix, 'methods', visible);
+      if (st.scope.size) addContext(ix, 'methods', visible, true);
       return emit(st, ix, 'methods', visible, true);
     }
     classes.forEach((c) => visible.set(c.id, 'core'));
@@ -291,10 +291,13 @@ function reviewView(ix: GraphIndex, st: ViewState): View {
 }
 
 /** Adds one hop of neighbours around the core nodes, marked as context. */
-function addContext(ix: GraphIndex, level: Level, visible: Map<string, Role>) {
+function addContext(ix: GraphIndex, level: Level, visible: Map<string, Role>, inheritance = false) {
   const core = new Set(visible.keys());
+  // Classes drawn as boxes of methods count as in the view, so their parents and children outside
+  // it are brought in (as plain boxes) for the extends / implements lines.
+  if (inheritance) for (const id of [...core]) { const c = ix.classOf(id); if (c) core.add(c); }
   for (const e of ix.graph.edges) {
-    if (!edgeShown(level, e.kind)) continue;
+    if (!edgeShown(level, e.kind, inheritance)) continue;
     const s = ix.repAt(level, e.source);
     const t = ix.repAt(level, e.target);
     if (!s || !t || s === t) continue;
