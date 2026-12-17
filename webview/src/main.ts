@@ -11,6 +11,8 @@ import type { CallSite, Capabilities, CodeGraph, Comparison, CompareMode, DebugS
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CLASS_KINDS = new Set(['class', 'interface', 'enum']);
+/** A project with more classes than this opens on the Packages view. */
+const START_AT_PACKAGES = 300;
 
 let theme: Theme = { dark: matchMedia('(prefers-color-scheme: dark)').matches };
 let index: GraphIndex | null = null;
@@ -189,7 +191,12 @@ function setGraph(g: CodeGraph) {
   // Open straight into review when the first graph already carries changes, and follow the
   // Compare setting when it changes; live edits afterwards leave the user's choice alone.
   const compare = g.comparison?.mode;
-  if (firstGraph) state.review = index.hasChanges;
+  if (firstGraph) {
+    state.review = index.hasChanges;
+    // A large project opens on its packages: its classes are too many to lay out as a flowchart at once.
+    // Select a package and press Enter (or double-click it) to see its classes.
+    if (!state.review && g.nodes.filter((n) => CLASS_KINDS.has(n.kind)).length > START_AT_PACKAGES) state.level = 'packages';
+  }
   else if (compare !== comparison?.mode) state.review = compare !== 'off' && index.hasChanges;
   firstGraph = false;
   comparison = g.comparison ?? null;
@@ -298,12 +305,18 @@ function runLayout(anchor: Anchor | null = null) {
     return;
   }
   // ELK lays out asynchronously; a newer layout supersedes this one (flowLayout then resolves false).
+  const started = performance.now();
   flowLayout(cy)
     .then((applied) => {
       if (!applied) return;
       done();
       applyStack(); // stack links are drawn after the routes, between the new positions
       reportRendering();
+      const ms = Math.round(performance.now() - started);
+      // Slow layouts go to the host's log, to see where big maps spend their time.
+      if (ms > SLOW_LAYOUT_MS && host.kind !== 'browser') {
+        host.send({ type: 'log', level: 'info', text: `layout: ${cy.nodes().length} boxes, ${cy.edges().length} lines in ${ms} ms` });
+      }
     })
     .catch((e: unknown) => {
       console.error('CodeMap layout failed', e);
@@ -312,6 +325,8 @@ function runLayout(anchor: Anchor | null = null) {
 }
 
 let renderingReported = false;
+/** A layout slower than this is reported to the host's log. */
+const SLOW_LAYOUT_MS = 500;
 
 /** Once per page: how the map is drawn, to the host's log, for telling rendering apart from layout problems. */
 function reportRendering() {

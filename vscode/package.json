@@ -48,8 +48,8 @@
         },
         "codemap.exclude": {
           "type": "string",
-          "default": "**/{node_modules,dist,build,out,target,bin,obj,.git,.gradle,.idea,.venv,venv,__pycache__,media}/**",
-          "description": "Files to leave off the map."
+          "default": "{**/node_modules/**,**/dist/**,**/build/**,**/out/**,**/target/**,**/bin/**,**/obj/**,**/.git/**,**/.gradle/**,**/.idea/**,**/.venv/**,**/venv/**,**/__pycache__/**,**/test/**,**/tests/**,**/__tests__/**,**/spec/**,**/__mocks__/**,**/*.spec.*,**/*.test.*,**/test_*.py,**/*_test.py,**/*_test.go,**/*Test.java,**/*Test.kt,**/*.d.ts}",
+          "description": "Files to leave off the map: dependencies, build output, and tests (test folders and *.spec.*, *.test.*, test_*.py, *_test.go, *Test.java)."
         },
         "codemap.compare": {
           "type": "string",

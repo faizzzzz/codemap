@@ -55,6 +55,20 @@ An IntelliJ plugin and a VS Code extension share one graph UI.
 - **Getting around:** **Go to symbol** (`/` or Ctrl+N) finds any package, class or method by fuzzy name. ↑ and ↓ move to a caller or a callee of the selected method, ← and → switch between the alternatives, Enter opens the code. **Views** saves named views of the map per project. **Show ▾** holds the display options (methods in classes, fields, lines, open on click, follow caret); **Panel** hides the side panel, and its divider resizes it.
 - **Dragging boxes:** a dragged box keeps right-angled, rounded lines; **Layout** routes everything again.
 
+## Large projects
+
+Measured on popular open-source projects (shallow clones, December 2026):
+
+| Project | Map | First map | After an edit | Reopening |
+|---|---|---|---|---|
+| django (Python, IntelliJ) | 16,700 boxes, 22,000 lines | 13 s | 30 ms | same as first map (IntelliJ keeps nothing between sessions yet) |
+| guava (Java, IntelliJ) | 16,400 boxes, 28,800 lines | 6 s | 50 ms | same as first map |
+| nest (TypeScript, VS Code) | 7,400 boxes, 5,000 lines | boxes after 15 s, all calls after 5 to 7 minutes | a second or two | 2 s (from the cache) |
+
+- **Where the time goes:** the first map is read once, in the background; after that only changed files are re-read. In VS Code, calls come from the language server one method at a time, which is why a large TypeScript project takes minutes the first time: the map shows its boxes at once and fills in the calls as they come (changed files first), and keeps what it read in the workspace's storage, so reopening the project is quick.
+- **Large maps open on the Packages view** (over 300 classes): select a package and press Enter to see its classes. The layout runs in a background worker, so the map never freezes; a map with many lines gets quicker layout settings (django's package view: 3 s instead of 16 s).
+- **Measuring:** `gradlew test --tests *ExtractBenchmarkTest -Dcodemap.benchmark=<source folder>` times the IntelliJ extractors on any project. Both IDEs log each map's size and timings (IntelliJ: idea.log, "CodeMap map"; VS Code: the CodeMap output channel).
+
 ## Develop
 
 **Web UI alone** (uses a sample PR, no IDE needed):

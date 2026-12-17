@@ -278,10 +278,28 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
     private fun post(message: Any) {
         if (!pageReady) return
-        // JSON is a valid JavaScript literal, so it can be passed straight in.
-        val js = "window.codemap && window.codemap.receive(${gson.toJson(message)});"
-        browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
+        val json = gson.toJson(message)
+        if (json.length <= CHUNK_CHARS) {
+            // JSON is a valid JavaScript literal, so it can be passed straight in.
+            run("window.codemap && window.codemap.receive($json);")
+            return
+        }
+        // A big map (tens of MB for a large project) is too much for one call into the browser, which runs
+        // in another process: send it in pieces, as JavaScript strings, and parse it once it is all there.
+        // Calls run in order, so the pieces arrive in order.
+        run("window.__codemapParts = [];")
+        var at = 0
+        while (at < json.length) {
+            var end = minOf(at + CHUNK_CHARS, json.length)
+            // Never split a surrogate pair (an emoji in a docstring): each piece must be valid text.
+            if (end < json.length && Character.isHighSurrogate(json[end - 1])) end--
+            run("window.__codemapParts.push(${gson.toJson(json.substring(at, end))});")
+            at = end
+        }
+        run("(function(){ var m = JSON.parse(window.__codemapParts.join('')); window.__codemapParts = null; window.codemap && window.codemap.receive(m); })();")
     }
+
+    private fun run(js: String) = browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
 
     // ------------------------------------------------------------ follow caret
 
@@ -323,6 +341,8 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
     private companion object {
         const val CARET_DEBOUNCE_MS = 250
+        /** Messages longer than this go to the page in pieces (see post). */
+        const val CHUNK_CHARS = 512 * 1024
         const val STORE_KEY = "codemap.ui.store"
         const val COMMENTS_TTL_MS = 60_000L
 

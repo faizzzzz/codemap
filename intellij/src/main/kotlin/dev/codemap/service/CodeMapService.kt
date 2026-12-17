@@ -132,14 +132,27 @@ class CodeMapService(private val project: Project) : Disposable {
     /** Runs on the alarm's pooled thread: git first (it blocks, so outside any read action), then PSI. */
     private fun rebuild() {
         val mode = compareMode
+        val started = System.nanoTime()
         val snapshot = try {
             git.snapshot(mode)
         } catch (e: Exception) {
             thisLogger().warn("CodeMap git comparison failed", e)
             GitSnapshot(mode, error = "git failed: ${e.message}")
         }
+        val gitMs = (System.nanoTime() - started) / 1_000_000
         val snapshot0 = snapshot
-        ReadAction.nonBlocking<CodeGraph> { annotator.annotate(extractor.extract(), snapshot) }
+        // How long each part took, for the log: extraction (re-reading changed files) and the comparison.
+        var extractMs = 0L
+        var annotateMs = 0L
+        ReadAction.nonBlocking<CodeGraph> {
+            val t0 = System.nanoTime()
+            val extracted = extractor.extract()
+            val t1 = System.nanoTime()
+            annotator.annotate(extracted, snapshot).also {
+                extractMs = (t1 - t0) / 1_000_000
+                annotateMs = (System.nanoTime() - t1) / 1_000_000
+            }
+        }
             .inSmartMode(project)          // waits for indexing to finish
             .coalesceBy(this)              // a newer rebuild cancels an older one
             .expireWith(this)
@@ -147,9 +160,12 @@ class CodeMapService(private val project: Project) : Disposable {
             .onSuccess { g ->
                 val size = g.nodes.groupingBy { it.language ?: it.kind }.eachCount().entries.joinToString { "${it.value} ${it.key}" }
                 val summary = "${g.nodes.size} nodes ($size), ${g.edges.size} edges"
-                if (summary != lastSize) {
+                // Logged when the map changes shape, or when building it was slow.
+                if (summary != lastSize || extractMs + annotateMs + gitMs > SLOW_BUILD_MS) {
                     lastSize = summary
-                    thisLogger().info("CodeMap map: $summary")
+                    val rt = Runtime.getRuntime()
+                    val heapMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
+                    thisLogger().info("CodeMap map: $summary; git ${gitMs} ms, extract ${extractMs} ms, compare ${annotateMs} ms; IDE heap in use ${heapMb} MB")
                 }
                 // Development aid: the sandbox sets codemap.dump to a file that receives every map as JSON.
                 System.getProperty("codemap.dump")?.let { path ->
@@ -168,6 +184,8 @@ class CodeMapService(private val project: Project) : Disposable {
 
     private companion object {
         const val DEBOUNCE_MS = 400
+        /** A rebuild slower than this is logged with its timings even when the map did not change. */
+        const val SLOW_BUILD_MS = 1000L
         const val COMPARE_KEY = "codemap.compare"
 
         fun isGitState(path: String): Boolean {

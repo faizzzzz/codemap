@@ -2,14 +2,52 @@
 // lane and its own attachment point, and Cytoscape draws each edge along ELK's route. Cytoscape's
 // own edge styles (bezier, taxi) cannot avoid boxes or keep parallel edges apart.
 
-import ELK from 'elkjs/lib/elk.bundled.js';
+import ELK from 'elkjs/lib/elk-api.js';
+import BundledELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+// ELK compiled for a worker, inlined into the page: layout runs off the main thread, so a big map never freezes it.
+import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker&inline';
 import type { Core, EdgeCollection, EdgeSingular, NodeSingular } from 'cytoscape';
 
 type ElkShape = ElkNode;
 type ElkEdge = ElkExtendedEdge;
 
-const elk = new ELK();
+/**
+ * ELK in a worker when the page can start one; otherwise (or once the worker has failed) on the main
+ * thread. A worker's failure arrives as an event, not an exception, so it is watched for.
+ */
+const elk = (() => {
+  let broken = false;
+  let failPending: ((e: Error) => void) | undefined;
+  let inPage: { layout(g: ElkNode): Promise<ElkNode> } | undefined;
+  const onPage = (g: ElkNode) => (inPage ??= new BundledELK()).layout(g);
+  let viaWorker: { layout(g: ElkNode): Promise<ElkNode> } | undefined;
+  try {
+    viaWorker = new ELK({
+      workerFactory: () => {
+        const w = new ElkWorker();
+        w.addEventListener('error', () => { broken = true; failPending?.(new Error('layout worker failed')); });
+        return w;
+      },
+    });
+  } catch {
+    broken = true;
+  }
+  return {
+    async layout(g: ElkNode): Promise<ElkNode> {
+      if (broken || !viaWorker) return onPage(g);
+      try {
+        return await new Promise<ElkNode>((resolve, reject) => {
+          failPending = reject;
+          viaWorker!.layout(g).then(resolve, reject);
+        });
+      } catch (e) {
+        if (broken) return onPage(g);
+        throw e;
+      }
+    },
+  };
+})();
 
 /** Padding inside a container box; the top leaves room for its title, drawn inside the box. */
 export const BOX_PADDING = 14;
@@ -36,6 +74,14 @@ const OPTIONS: Record<string, string> = {
   // Report every coordinate relative to the root, so nothing has to be offset by its container.
   'elk.json.shapeCoords': 'ROOT',
   'elk.json.edgeCoords': 'ROOT',
+};
+
+/** Past this many lines or boxes, [FAST] settings: ELK's best ones grow much faster than the map. */
+const BIG_EDGES = 150;
+const BIG_NODES = 300;
+const FAST: Record<string, string> = {
+  'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+  'elk.layered.thoroughness': '1',
 };
 
 let generation = 0;
@@ -74,6 +120,8 @@ export async function flowLayout(cy: Core): Promise<boolean> {
     if (e.source().id() === e.target().id() || e.hasClass('stack-link')) return;
     root.edges!.push({ id: e.id(), sources: [e.source().id()], targets: [e.target().id()] });
   });
+  // A big map gets the quicker settings: the best ones take tens of seconds past a few hundred lines.
+  if (root.edges!.length > BIG_EDGES || nodes.length > BIG_NODES) root.layoutOptions = { ...OPTIONS, ...FAST  };
 
   const result = (await elk.layout(root)) as ElkShape;
   if (gen !== generation || cy.destroyed()) return false;

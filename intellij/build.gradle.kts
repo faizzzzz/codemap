@@ -57,12 +57,19 @@ intellijPlatform {
 tasks.test {
     // Kotlin's K2 mode, as in the IDE.
     systemProperty("idea.kotlin.plugin.use.k2", "true")
+    // ExtractBenchmarkTest measures on a real project when given one: -Dcodemap.benchmark=<folder>.
+    System.getProperty("codemap.benchmark")?.let { systemProperty("codemap.benchmark", it) }
+    maxHeapSize = "3g"
 }
 
 tasks.runIde {
     autoReload = false
     // Each map is also written here as JSON, for checking the extractors without reading the screen.
     systemProperty("codemap.dump", layout.buildDirectory.file("codemap-graph.json").get().asFile.absolutePath)
+    // Opens the CodeMap tool window in every project, so measuring on a project needs no clicks.
+    systemProperty("codemap.autoOpen", "true")
+    // The sandbox trusts every project it opens: no "Trust project?" dialog in the way of a measuring run.
+    systemProperty("idea.trust.all.projects", "true")
 }
 
 // ---------------------------------------------------------------- shared web UI

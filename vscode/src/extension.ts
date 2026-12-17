@@ -15,6 +15,10 @@ const STORE_KEY = 'codemap.ui.store';
 /** Language servers can take a while to start; an empty first map is retried. */
 const EMPTY_RETRIES = 8;
 const EMPTY_RETRY_MS = 4000;
+/** A first build re-reading more files than this publishes the boxes before the calls are in. */
+const PUBLISH_EARLY_FILES = 50;
+/** During a long first read, what was read so far is saved this often. */
+const CACHE_SAVE_MS = 30_000;
 
 /** What the extension gives back from activate(), for the integration tests. */
 export interface CodeMapApi {
@@ -84,6 +88,8 @@ class MapService implements vscode.Disposable {
   private again = false;
   private started = false;
   private emptyRetries = 0;
+  private cacheLoaded = false;
+  private askedEmptyAgain = false;
   private cancel = new vscode.CancellationTokenSource();
   graph: CodeGraph | undefined;
 
@@ -126,7 +132,8 @@ class MapService implements vscode.Disposable {
   }
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly log: vscode.LogOutputChannel) {
-    this.builder = new GraphBuilder(log);
+    // What was read is kept between sessions, per workspace: reopening a big project is quick.
+    this.builder = new GraphBuilder(log, context.storageUri ? vscode.Uri.joinPath(context.storageUri, 'graph-cache.json') : undefined);
   }
 
   get compareMode(): CompareMode {
@@ -221,39 +228,69 @@ class MapService implements vscode.Disposable {
     const dirty = new Set(this.dirty);
     this.dirty.clear();
     this.cancel = new vscode.CancellationTokenSource();
-    const changed = await this.builder.update(uris, dirty, this.cancel.token);
-    let graph = this.builder.graph();
+    const token = this.cancel.token;
 
+    if (!this.cacheLoaded) { await this.builder.loadCache(); this.cacheLoaded = true; }
+
+    // 1. Outlines: quick, and enough for the map's boxes.
+    const changed = await this.builder.updateDeclarations(uris, dirty, token);
     const byPath = new Map<string, { uri: string; text: string; decls: Decl[] }>();
     for (const f of this.builder.entries()) byPath.set(normalize(f.uri.fsPath), { uri: f.uri.toString(), text: f.text, decls: f.decls });
-    // Unsaved edits are on the map already; git cannot see them, so name them.
+    // 2. What changed, against git. Unsaved edits are on the map already; git cannot see them, so name them.
     const unsaved = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file').map((d) => d.uri.fsPath);
     const snap = await this.git.snapshot(this.compareMode, folder.uri.fsPath, (abs) => byPath.has(normalize(abs)), unsaved);
     this.snap = snap;
-    if (snap.root) {
-      const root = snap.root;
-      graph = await annotate(
-        graph,
-        snap,
-        (rel) => byPath.get(normalize(`${root}/${rel}`)),
-        this.baseTexts,
-        (rel) => vscode.workspace.asRelativePath(vscode.Uri.file(`${root}/${rel}`), false),
-        this.log,
-      );
-    } else {
-      graph = { ...graph, comparison: { mode: snap.mode, label: snap.label, files: 0, error: snap.error } };
+    const changedFiles = new Set(snap.root ? snap.files.map((f) => normalize(`${snap.root}/${f.path}`)) : []);
+
+    const publish = async (note: string) => {
+      let graph = this.builder.graph();
+      if (snap.root) {
+        const root = snap.root;
+        graph = await annotate(
+          graph,
+          snap,
+          (rel) => byPath.get(normalize(`${root}/${rel}`)),
+          this.baseTexts,
+          (rel) => vscode.workspace.asRelativePath(vscode.Uri.file(`${root}/${rel}`), false),
+          this.log,
+        );
+      } else {
+        graph = { ...graph, comparison: { mode: snap.mode, label: snap.label, files: 0, error: snap.error } };
+      }
+      const failed = this.builder.failedLookups ? `; ${this.builder.failedLookups} lookups failed, those calls are missing` : '';
+      this.log.info(`Map: ${uris.length} files (${changed.size} re-read), ${graph.nodes.length} nodes, ${graph.edges.length} edges in ${Date.now() - started} ms${note}${failed}`);
+      this.graph = graph;
+      this.listeners.forEach((l) => l(graph));
+      return graph;
+    };
+
+    // 3. Calls and inheritance: the slow part on a big project. The map is published as it fills in,
+    // and the changed files (what a review looks at) are asked first.
+    const first = !this.graph || changed.size > 0;
+    let lastSave = Date.now();
+    if (first && changed.size > PUBLISH_EARLY_FILES) await publish(' (outlines; calls still being read)');
+    const asked = await this.builder.updateRelations(changed, token, (uri) => changedFiles.has(normalize(vscode.Uri.parse(uri).fsPath)),
+      async (done, total) => {
+        await publish(` (calls read for ${done} of ${total} files)`);
+        // A long first read is saved as it goes: closing VS Code midway keeps what was read.
+        if (Date.now() - lastSave > CACHE_SAVE_MS) { lastSave = Date.now(); await this.builder.saveCache(); }
+      });
+    if (token.isCancellationRequested) return;
+    const graph = await publish(asked ? ` (calls read for ${asked} files)` : '');
+    if (asked || changed.size) await this.builder.saveCache();
+    // Outlines that came back empty while the language server was still loading: one more pass for them.
+    if (this.builder.emptyOutlines.size && !this.askedEmptyAgain) {
+      this.askedEmptyAgain = true;
+      this.log.info(`${this.builder.emptyOutlines.size} files had no outline: asking again`);
+      this.schedule(EMPTY_RETRY_MS);
     }
 
-    const nodes = graph.nodes.length;
-    this.log.info(`Map: ${uris.length} files (${changed} re-read), ${nodes} nodes, ${graph.edges.length} edges in ${Date.now() - started} ms`);
     // A language server that is still starting answers with nothing: try again shortly.
     if (!graph.nodes.some((n) => n.kind === 'method') && uris.length && this.emptyRetries < EMPTY_RETRIES) {
       this.emptyRetries++;
       uris.forEach((u) => this.dirty.add(u.toString()));
       this.schedule(EMPTY_RETRY_MS);
     }
-    this.graph = graph;
-    this.listeners.forEach((l) => l(graph));
   }
 
   dispose() {
@@ -290,6 +327,11 @@ class MapPanel {
   }
 
   static revive(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, service: MapService, log: vscode.LogOutputChannel) {
+    // One map per window: a tab restored from an earlier session is dropped when a map is already open.
+    if (MapPanel.current) {
+      panel.dispose();
+      return;
+    }
     MapPanel.current = new MapPanel(panel, context, service, log);
   }
 
