@@ -4,17 +4,17 @@ import './styles.css';
 import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
-import { flowLayout, unroute } from './layout';
+import { flowLayout, layoutPrefs, restoreRoutes, saveRoutes, unroute } from './layout';
+import { actionFor, openSettingsDialog, readSettings, type ActionId, type Settings } from './settings';
 import { askText, closeMenu, showMenu, type MenuEntry } from './menu';
 import { findSymbols, type Match } from './goto';
 import type { CallSite, Capabilities, CodeGraph, Comparison, CompareMode, DebugStack, GraphNode, HostMessage, PullRequest, ReviewComment, TestRef, Theme } from './model';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CLASS_KINDS = new Set(['class', 'interface', 'enum']);
-/** A project with more classes than this opens on the Packages view. */
-const START_AT_PACKAGES = 300;
-
-let theme: Theme = { dark: matchMedia('(prefers-color-scheme: dark)').matches };
+/** The IDE's theme, as it last reported it; Settings › Theme may override it. */
+let ideTheme: Theme = { dark: matchMedia('(prefers-color-scheme: dark)').matches };
+let theme: Theme = ideTheme;
 let index: GraphIndex | null = null;
 let signature = '';
 let firstGraph = true;
@@ -24,13 +24,15 @@ let selectedId: string | null = null;
 /** What the inspector shows; usually the selection, but can be a method inside a selected class. */
 let inspectedId: string | null = null;
 let generatedAt = 0;
-let edgeMode: EdgeMode = readEdgeMode();
+let edgeMode: EdgeMode = 'all';
+/** The user's settings (⚙); applied by applySettings. */
+let settings: Settings = readSettings(undefined);
 /** Open pull requests, once the host has listed them; `checkingOut` is the PR being checked out. */
 let prs: { list: PullRequest[] | null; error?: string; checkingOut?: number } = { list: null };
 let noticeTimer = 0;
 /** The paused debugger's call stack, or null while the program runs (or no debugger is attached). */
 let debugStack: DebugStack | null = null;
-const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [], pinned: new Set(), showFields: false };
+const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [], pinned: new Set(), showFields: false, textScale: 1 };
 
 const cy: Core = cytoscape({
   container: $('graph'),
@@ -41,7 +43,6 @@ const cy: Core = cytoscape({
 });
 
 const host = connect(onHostMessage);
-applyTheme(theme);
 
 // In a plain browser (`npm run dev`) there is no IDE: show a sample PR instead.
 if (import.meta.env.DEV) {
@@ -53,13 +54,13 @@ if (import.meta.env.DEV) {
 
 function onHostMessage(m: HostMessage) {
   if (m.type === 'graph') setGraph(m.graph);
-  else if (m.type === 'theme') applyTheme(m);
+  else if (m.type === 'theme') { ideTheme = { dark: m.dark, background: m.background, foreground: m.foreground }; applyTheme(); }
   else if (m.type === 'focus') focusFromEditor(m.nodeId);
   else if (m.type === 'prs') { prs = { list: m.prs, error: m.error }; renderPrs(); }
   else if (m.type === 'notice') showNotice(m.text, m.error);
   else if (m.type === 'stack') setStack(m.stack ?? null);
   else if (m.type === 'capabilities') { const { type: _t, ...c } = m; caps = c; renderInspector(); renderStack(); }
-  else if (m.type === 'stored') stored = { ...m.data };
+  else if (m.type === 'stored') { stored = { ...m.data }; userStored = { ...(m.user ?? {}) }; applySettings(readSettings(userStored.settings)); }
   else if (m.type === 'breakpoints') setBreakpoints(m.nodeIds);
   else if (m.type === 'comments') setComments(m.comments, m.error);
   else if (m.type === 'tests') setTests(m.tests, m.error);
@@ -76,12 +77,19 @@ let stored: Record<string, string> = (() => {
   try { return JSON.parse(localStorage.getItem('codemap.store') ?? '{}'); } catch { return {}; }
 })();
 
-function store(key: string, value: string | null) {
-  if (value === null) delete stored[key];
-  else stored[key] = value;
+/** Values kept for the user across all projects (Settings): the IDE's application settings, or localStorage. */
+let userStored: Record<string, string> = (() => {
+  if (host.kind !== 'browser') return {};
+  try { return JSON.parse(localStorage.getItem('codemap.user') ?? '{}'); } catch { return {}; }
+})();
+
+function store(key: string, value: string | null, scope: 'project' | 'user' = 'project') {
+  const into = scope === 'user' ? userStored : stored;
+  if (value === null) delete into[key];
+  else into[key] = value;
   if (host.kind === 'browser') {
-    try { localStorage.setItem('codemap.store', JSON.stringify(stored)); } catch { /* storage may be unavailable */ }
-  } else host.send({ type: 'store', key, value });
+    try { localStorage.setItem(scope === 'user' ? 'codemap.user' : 'codemap.store', JSON.stringify(into)); } catch { /* storage may be unavailable */ }
+  } else host.send({ type: 'store', key, value, scope });
 }
 
 // ---------------------------------------------------------------- saved views
@@ -195,7 +203,7 @@ function setGraph(g: CodeGraph) {
     state.review = index.hasChanges;
     // A large project opens on its packages: its classes are too many to lay out as a flowchart at once.
     // Select a package and press Enter (or double-click it) to see its classes.
-    if (!state.review && g.nodes.filter((n) => CLASS_KINDS.has(n.kind)).length > START_AT_PACKAGES) state.level = 'packages';
+    if (!state.review && g.nodes.filter((n) => CLASS_KINDS.has(n.kind)).length > settings.packagesAbove) state.level = 'packages';
   }
   else if (compare !== comparison?.mode) state.review = compare !== 'off' && index.hasChanges;
   firstGraph = false;
@@ -245,12 +253,16 @@ function render(forceLayout = false, keepView = false) {
     cy.batch(() => {
       cy.elements().remove();
       cy.add(view.elements);
+      // Dragging on a box moves the view (boxes are locked unless moved on purpose: Alt-drag, Show › Move boxes).
+      // Every box, containers included, must be pannable for the drag to pass through to the view.
+      boxesMovable(moveBoxes);
     });
     runLayout(anchor);
   }
   highlight(selectedId, inspectedId); // also refreshes the side panels
   applyStack();
   applyMarks();
+  applyFarTitles();
   updateStatus();
 }
 
@@ -342,9 +354,10 @@ function reportRendering() {
   });
 }
 
-function applyTheme(t: Theme) {
+function applyTheme() {
+  const t: Theme = settings.theme === 'ide' ? ideTheme : { dark: settings.theme === 'dark' };
   theme = t;
-  const p = palette(t);
+  const p = palette(t, settings.changeColors);
   const root = document.documentElement.style;
   const vars: Record<string, string> = {
     bg: p.bg, fg: p.fg, muted: p.muted, border: p.containerBorder, panel: p.container,
@@ -352,7 +365,7 @@ function applyTheme(t: Theme) {
   };
   for (const [k, v] of Object.entries(vars)) root.setProperty(`--${k}`, v);
   document.documentElement.classList.toggle('dark', t.dark);
-  cy.style(stylesheet(t, edgeMode));
+  cy.style(stylesheet(t, edgeMode, settings.changeColors, state.textScale));
 }
 
 // ---------------------------------------------------------------- selection
@@ -851,9 +864,7 @@ $('compare').addEventListener('change', (e) => {
   $('status').textContent = 'Comparing…';
 });
 $('edges').addEventListener('change', (e) => {
-  edgeMode = (e.target as HTMLSelectElement).value as EdgeMode;
-  try { localStorage.setItem('codemap.edges', edgeMode); } catch { /* storage may be unavailable */ }
-  cy.style(stylesheet(theme, edgeMode));
+  changeSettings({ ...settings, lines: (e.target as HTMLSelectElement).value as EdgeMode });
 });
 $('depth').addEventListener('change', (e) => {
   const v = (e.target as HTMLSelectElement).value;
@@ -956,17 +967,38 @@ function walk(key: string) {
 
 document.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
-  if (e.key.startsWith('Arrow')) { e.preventDefault(); walk(e.key); return; }
-  const inspected = inspectedId ? index?.nodes.get(inspectedId) : undefined;
-  if (e.key === 'Enter') {
-    // Enter opens a method's code; on a class or package it drills in.
-    if (inspected?.kind === 'method') navigate(inspected);
-    else drillIn();
-  } else if (e.key === 'Backspace') goUp();
-  else if (e.key === 'Escape') { cy.$(':selected').unselect(); clearPath(); highlight(null); }
-  else if (e.key === '/' || (e.key.toLowerCase() === 'n' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); search.focus(); }
-  else if (e.key === 'f') cy.fit(undefined, 30);
+  if (document.getElementById('settings-dialog')) return;
+  const action = actionFor(settings, e);
+  if (!action) return;
+  e.preventDefault();
+  runAction(action);
 });
+
+/** What each shortcut does (Settings › Keyboard binds keys to these). */
+function runAction(action: ActionId) {
+  const inspected = inspectedId ? index?.nodes.get(inspectedId) : undefined;
+  switch (action) {
+    case 'caller': walk('ArrowUp'); break;
+    case 'callee': walk('ArrowDown'); break;
+    case 'prevAlt': walk('ArrowLeft'); break;
+    case 'nextAlt': walk('ArrowRight'); break;
+    // Opens a method's code; on a class or package it drills in.
+    case 'open': if (inspected?.kind === 'method') navigate(inspected); else drillIn(); break;
+    case 'up': goUp(); break;
+    case 'clear': cy.$(':selected').unselect(); clearPath(); highlight(null); break;
+    case 'goto': search.focus(); break;
+    case 'fit': cy.fit(undefined, 30); break;
+    case 'undo': undoMove(); break;
+    case 'relayout': render(true); break;
+    case 'panel': $('side-toggle').click(); break;
+    case 'review': {
+      const box = $<HTMLInputElement>('review');
+      if (!box.disabled) { box.checked = !box.checked; box.dispatchEvent(new Event('change')); }
+      break;
+    }
+    case 'settings': openSettings(); break;
+  }
+}
 
 // ---------------------------------------------------------------- expanding the view, paths
 
@@ -1118,6 +1150,7 @@ function nodeMenu(id: string, x: number, y: number): MenuEntry[] {
 }
 
 cy.on('cxttap', 'node', (e) => {
+  if (Date.now() < menuSuppressedUntil) return; // the right button was dragging the view, not asking for a menu
   const id = (e.target as NodeSingular).id();
   highlight(id);
   const ev = e.originalEvent as MouseEvent;
@@ -1174,15 +1207,6 @@ cy.on('drag', 'node', (e) => {
   const n = e.target as NodeSingular;
   unroute(n.union(n.descendants()).connectedEdges());
 });
-
-function readEdgeMode(): EdgeMode {
-  try {
-    const saved = localStorage.getItem('codemap.edges');
-    if (saved === 'all' || saved === 'faint' || saved === 'selected') return saved;
-  } catch { /* storage may be unavailable */ }
-  // Lines are routed apart (see layout.ts), so showing them all stays readable.
-  return 'all';
-}
 
 /** " · changes since main @1a2b3c4d · 3 files", or the reason comparing failed. */
 function comparisonText(): string {
@@ -1553,3 +1577,175 @@ $('side').addEventListener('click', (e) => {
   const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act="diff"]');
   if (act?.dataset.id) { e.stopPropagation(); showDiff(act.dataset.id); }
 }, true);
+
+// ---------------------------------------------------------------- moving around the map
+
+// Boxes are locked: dragging anywhere moves the view. A box moves only on purpose: Alt-drag, or with
+// Show › Move boxes on. Right-drag and middle-drag also move the view; a right-click that does not
+// move still opens the box's menu.
+let moveBoxes = false;
+
+/** Boxes either move the view when dragged (pannable, locked) or move themselves (grabbable). */
+function boxesMovable(on: boolean) {
+  cy.autoungrabify(!on);
+  if (on) cy.nodes().unpanify();
+  else cy.nodes().panify();
+}
+boxesMovable(false);
+$('move-boxes').addEventListener('change', (e) =>
+  changeSettings({ ...settings, drag: (e.target as HTMLInputElement).checked ? 'boxes' : 'view' }));
+$('open-on-click').addEventListener('change', (e) => changeSettings({ ...settings, openOnClick: (e.target as HTMLInputElement).checked }));
+$('follow').addEventListener('change', (e) => changeSettings({ ...settings, followCaret: (e.target as HTMLInputElement).checked }));
+
+/** Until when a right-click is the end of a drag, not a request for the menu. */
+let menuSuppressedUntil = 0;
+
+{
+  const graph = $('graph');
+  let pan: { x: number; y: number; moved: boolean } | null = null;
+  graph.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) {
+      // Alt-drag moves the box under the mouse, even while boxes are locked.
+      if (e.altKey && !moveBoxes) boxesMovable(true);
+    } else if ((e.button === 1 && settings.middleDragPans) || (e.button === 2 && settings.rightDragPans)) {
+      pan = { x: e.clientX, y: e.clientY, moved: false };
+      if (e.button === 1) e.preventDefault(); // no autoscroll
+    }
+  }, true);
+  window.addEventListener('pointermove', (e) => {
+    if (!pan) return;
+    const dx = e.clientX - pan.x;
+    const dy = e.clientY - pan.y;
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    pan.moved = true;
+    pan.x = e.clientX;
+    pan.y = e.clientY;
+    cy.panBy({ x: dx, y: dy });
+  }, true);
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 0 && !moveBoxes && !cy.autoungrabify()) boxesMovable(false);
+    if (pan?.moved) menuSuppressedUntil = Date.now() + 300;
+    if (e.button === 1 || e.button === 2) pan = null;
+  }, true);
+  graph.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+  graph.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Settings › Mouse wheel › Scrolls: the wheel moves the map, Ctrl+wheel (and pinch) still zooms.
+  window.addEventListener('wheel', (e) => {
+    if (settings.wheel !== 'scroll' || e.ctrlKey || !graph.contains(e.target as Node)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? graph.clientHeight : 1;
+    cy.panBy({ x: -e.deltaX * line, y: -e.deltaY * line });
+  }, { capture: true, passive: false });
+}
+
+// Moving a box can be undone (Ctrl+Z): it goes back, and its lines get their routes back.
+const moves: Array<{ positions: Map<string, { x: number; y: number }>; routes: Map<string, Record<string, string>> }> = [];
+let grabbed: (typeof moves)[number] | null = null;
+
+cy.on('grab', 'node', (e) => {
+  const n = e.target as NodeSingular;
+  const boxes = n.union(n.descendants()).nodes().filter((b) => !b.isParent());
+  grabbed = {
+    positions: new Map(boxes.map((b) => [b.id(), { ...(b as NodeSingular).position() }])),
+    routes: saveRoutes(n.union(n.descendants()).connectedEdges()),
+  };
+});
+cy.on('free', 'node', () => {
+  if (!grabbed) return;
+  const moved = [...grabbed.positions].some(([id, p]) => {
+    const now = cy.getElementById(id).position();
+    return Math.abs(now.x - p.x) > 0.5 || Math.abs(now.y - p.y) > 0.5;
+  });
+  if (moved) {
+    moves.push(grabbed);
+    if (moves.length > 50) moves.shift();
+    updateStatus('Moved · Ctrl+Z puts it back');
+  }
+  grabbed = null;
+});
+
+function undoMove() {
+  const last = moves.pop();
+  if (!last) return;
+  cy.batch(() => { for (const [id, p] of last.positions) cy.getElementById(id).position(p); });
+  restoreRoutes(cy, last.routes);
+  updateStatus(moves.length ? `Moved back · ${moves.length} more to undo` : 'Moved back');
+}
+
+// Zoomed far out, a container's name is drawn large in its middle, so the map can be read before zooming in.
+const FAR_ZOOM = 0.45;
+let farTimer = 0;
+
+function applyFarTitles() {
+  const z = cy.zoom();
+  const far = z < FAR_ZOOM;
+  cy.batch(() => {
+    cy.nodes(':parent').forEach((n) => {
+      if (!far) {
+        if (n.hasClass('far')) { n.removeClass('far'); n.removeStyle('font-size'); }
+        return;
+      }
+      const label = String(n.data('label') ?? '');
+      // About 13 px on screen, but never wider than the box.
+      const size = Math.max(11, Math.min(13 / z, (n.width() / Math.max(label.length, 1)) * 1.6));
+      n.addClass('far');
+      n.style('font-size', `${Math.round(size)}px`);
+    });
+  });
+}
+cy.on('zoom', () => {
+  clearTimeout(farTimer);
+  farTimer = window.setTimeout(applyFarTitles, 120);
+});
+
+// ---------------------------------------------------------------- settings
+
+const TEXT_SCALE: Record<Settings['textSize'], number> = { small: 0.85, normal: 1, large: 1.2 };
+
+/** Puts [next] into effect; lays the map out again only when something that shapes the layout changed. */
+function applySettings(next: Settings) {
+  const textScale = TEXT_SCALE[next.textSize] ?? 1;
+  const relayout = next.direction !== layoutPrefs.direction || next.density !== layoutPrefs.density
+    || next.lineStyle !== layoutPrefs.lineStyle || textScale !== state.textScale;
+  settings = next;
+  edgeMode = next.lines;
+  state.textScale = textScale;
+  layoutPrefs.direction = next.direction;
+  layoutPrefs.density = next.density;
+  layoutPrefs.lineStyle = next.lineStyle;
+  applyTheme();
+  moveBoxes = next.drag === 'boxes';
+  boxesMovable(moveBoxes);
+  $<HTMLInputElement>('move-boxes').checked = moveBoxes;
+  $<HTMLInputElement>('open-on-click').checked = next.openOnClick;
+  $<HTMLInputElement>('follow').checked = next.followCaret;
+  $<HTMLSelectElement>('edges').value = edgeMode;
+  showKeys(next);
+  if (relayout && index) render(true);
+}
+
+/** Toolbar tooltips name the shortcuts as they are bound now: "Fit to view (F)". */
+function showKeys(s: Settings) {
+  const buttons: Array<[string, ActionId]> = [['drill', 'open'], ['up', 'up'], ['fit', 'fit'], ['relayout', 'relayout'], ['side-toggle', 'panel'], ['settings-button', 'settings']];
+  for (const [id, action] of buttons) {
+    const el = $(id);
+    const base = (el.dataset.title ??= el.title.replace(/ \([^)]*\)$/, ''));
+    el.title = s.keys[action].length ? `${base} (${s.keys[action].join(', ')})` : base;
+  }
+  search.placeholder = s.keys.goto.length ? `Go to symbol  ${s.keys.goto[0]}` : 'Go to symbol';
+}
+
+/** A change the user made: applied, and kept for the user (all projects), not just this project. */
+function changeSettings(next: Settings) {
+  applySettings(next);
+  store('settings', JSON.stringify(next), 'user');
+}
+
+function openSettings() {
+  closeMenu();
+  openSettingsDialog(settings, changeSettings);
+}
+
+$('settings-button').addEventListener('click', openSettings);
+applySettings(readSettings(userStored.settings));

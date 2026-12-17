@@ -19,6 +19,8 @@ export interface ViewState {
   pinned: Set<string>;
   /** Draw each class's fields, with the methods that read and write them. */
   showFields: boolean;
+  /** Text and box size (Settings › Text size). */
+  textScale: number;
 }
 
 export interface View {
@@ -336,7 +338,7 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
         label,
         kind: n.kind,
         parent: parentOf(n, isContainer),
-        w: Math.max(56, label.length * 6.6 + 24),
+        w: Math.max(56, (label.length * 6.6 + 24) * st.textScale),
         fileUrl: n.fileUrl,
         offset: n.offset,
       },

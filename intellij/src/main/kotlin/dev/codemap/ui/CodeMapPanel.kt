@@ -69,17 +69,20 @@ class CodeMapPanel(private val project: Project) : Disposable {
     /** Peek, refactorings, breakpoints, tests and review comments for the page. */
     private val actions = CodeActions(project)
 
-    // ------------------------------------------------------------ per-project storage (saved views...)
+    // ------------------------------------------------------------ storage: per project (saved views) and per user (settings)
 
-    private fun readStore(): Map<String, String> {
-        val raw = PropertiesComponent.getInstance(project).getValue(STORE_KEY) ?: return emptyMap()
+    /** The project's store, or with [user] the IDE-wide one that follows the user to every project. */
+    private fun props(user: Boolean) = if (user) PropertiesComponent.getInstance() else PropertiesComponent.getInstance(project)
+
+    private fun readStore(user: Boolean = false): Map<String, String> {
+        val raw = props(user).getValue(STORE_KEY) ?: return emptyMap()
         return runCatching { JsonParser.parseString(raw).asJsonObject.entrySet().associate { it.key to it.value.asString } }.getOrDefault(emptyMap())
     }
 
-    private fun writeStore(key: String, value: String?) {
-        val all = readStore().toMutableMap()
+    private fun writeStore(key: String, value: String?, user: Boolean = false) {
+        val all = readStore(user).toMutableMap()
         if (value == null) all.remove(key) else all[key] = value
-        PropertiesComponent.getInstance(project).setValue(STORE_KEY, gson.toJson(all))
+        props(user).setValue(STORE_KEY, gson.toJson(all))
     }
 
     // ------------------------------------------------------------ breakpoints and review comments
@@ -176,7 +179,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 service.graph?.let(::sendGraph)
                 debugStack.last?.let(::sendStack)
                 post(CAPABILITIES)
-                post(mapOf("type" to "stored", "data" to readStore()))
+                post(mapOf("type" to "stored", "data" to readStore(), "user" to readStore(user = true)))
                 sendBreakpoints()
             }
             "navigate" -> navigate(
@@ -196,7 +199,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                     post(mapOf("type" to "notice", "text" to (error ?: "Checked out PR #$number"), "error" to (error != null)))
                 }
             }
-            "store" -> writeStore(msg.str("key") ?: return, msg.str("value"))
+            "store" -> writeStore(msg.str("key") ?: return, msg.str("value"), user = msg.str("scope") == "user")
             "diff" -> ApplicationManager.getApplication().invokeLater {
                 actions.showDiff(msg.str("nodeId") ?: return@invokeLater)?.let { post(mapOf("type" to "notice", "text" to it, "error" to true)) }
             }

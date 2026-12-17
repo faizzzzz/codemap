@@ -295,3 +295,49 @@ main { flex: 1; position: relative; min-width: 0; }
   padding: 6px 12px; border-radius: 6px; border: 1px solid #f0b429; background: color-mix(in srgb, var(--bg) 88%, #f0b429);
   box-shadow: 0 4px 14px rgb(0 0 0 / 30%);
 }
+
+/* ---------------------------------------------------------------- settings dialog */
+#settings-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.35);
+}
+#settings-dialog .panel {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
+}
+#settings-dialog .head, #settings-dialog .foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
+#settings-dialog .head { border-bottom: 1px solid var(--border); }
+#settings-dialog .head h2 { margin: 0; font-size: 15px; flex: 1; }
+#settings-dialog .foot { border-top: 1px solid var(--border); justify-content: space-between; }
+#settings-dialog .body { overflow: auto; padding: 4px 16px 12px; }
+#settings-dialog h3 { margin: 14px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+#settings-dialog .row { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 2px 0; }
+#settings-dialog .row > span:first-child { flex: 1; }
+#settings-dialog .row small { display: block; color: var(--muted); font-size: 11px; }
+#settings-dialog select { max-width: 60%; }
+#settings-dialog input[type="number"] { width: 80px; }
+#settings-dialog .note { margin: 0 0 4px; color: var(--muted); font-size: 11px; }
+#settings-dialog .keys { border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+#settings-dialog .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+#settings-dialog .chip {
+  padding: 1px 7px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  border-radius: 4px;
+  background: var(--panel);
+}
+#settings-dialog .chip:not(.add):hover { text-decoration: line-through; border-color: var(--removed); }
+#settings-dialog .chip.add { color: var(--muted); }
+#settings-dialog .chip.recording { color: var(--accent); border-color: var(--accent); }

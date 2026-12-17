@@ -365,7 +365,11 @@ class MapPanel {
         this.ready = true;
         // VS Code's APIs cover rename, breakpoints and stepping; move, safe delete, tests and PR comments are IntelliJ-only.
         this.post({ type: 'capabilities', refactor: ['rename'], breakpoints: true, debugControls: true, diff: true });
-        this.post({ type: 'stored', data: this.context.workspaceState.get<Record<string, string>>(STORE_KEY) ?? {} });
+        this.post({
+          type: 'stored',
+          data: this.context.workspaceState.get<Record<string, string>>(STORE_KEY) ?? {},
+          user: this.context.globalState.get<Record<string, string>>(STORE_KEY) ?? {},
+        });
         if (this.service.graph) this.post({ type: 'graph', graph: this.service.graph });
         this.sendBreakpoints();
         break;
@@ -373,10 +377,12 @@ class MapPanel {
         void this.navigate(m.fileUrl, m.offset, m.line, m.focus ?? true);
         break;
       case 'store': {
-        const all = { ...(this.context.workspaceState.get<Record<string, string>>(STORE_KEY) ?? {}) };
+        // Saved views belong to the workspace; settings to the user, in every workspace.
+        const memento = m.scope === 'user' ? this.context.globalState : this.context.workspaceState;
+        const all = { ...(memento.get<Record<string, string>>(STORE_KEY) ?? {}) };
         if (m.value === null) delete all[m.key];
         else all[m.key] = m.value;
-        void this.context.workspaceState.update(STORE_KEY, all);
+        void memento.update(STORE_KEY, all);
         break;
       }
       case 'diff':

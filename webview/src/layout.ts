@@ -52,7 +52,17 @@ const elk = (() => {
 /** Padding inside a container box; the top leaves room for its title, drawn inside the box. */
 export const BOX_PADDING = 14;
 const TITLE_ROOM = 18;
-const CONTAINER_PADDING = `[top=${BOX_PADDING + TITLE_ROOM},left=${BOX_PADDING},bottom=${BOX_PADDING},right=${BOX_PADDING}]`;
+/** A big map packs its boxes tighter, so more of it is readable on screen at once. */
+const COMPACT_PADDING = 7;
+const COMPACT_NODES = 120;
+const COMPACT: Record<string, string> = {
+  'elk.spacing.nodeNode': '12',
+  'elk.layered.spacing.nodeNodeBetweenLayers': '26',
+  'elk.spacing.edgeNode': '8',
+};
+/** The padding inside container boxes in the current layout: [BOX_PADDING], or [COMPACT_PADDING] on a big map. */
+let pad = BOX_PADDING;
+const containerPadding = () => `[top=${pad + TITLE_ROOM},left=${pad},bottom=${pad},right=${pad}]`;
 
 const OPTIONS: Record<string, string> = {
   'elk.algorithm': 'layered',
@@ -90,12 +100,22 @@ let generation = 0;
  * Lays out every visible element. Resolves false if a newer layout started meanwhile
  * (its result is then discarded), true once positions and routes are applied.
  */
+/** The user's layout settings (Settings › Layout, Lines, Spacing), read at every layout. */
+export const layoutPrefs = {
+  direction: 'down' as 'down' | 'right',
+  density: 'auto' as 'auto' | 'comfortable' | 'compact',
+  lineStyle: 'rounded' as 'rounded' | 'square' | 'curved',
+};
+const radius = () => (layoutPrefs.lineStyle === 'rounded' ? 6 : 0);
+
 export async function flowLayout(cy: Core): Promise<boolean> {
   const gen = ++generation;
   const shapes = new Map<string, ElkShape>();
   const root: ElkShape = { id: '__root', children: [], edges: [], layoutOptions: OPTIONS };
 
   const nodes = cy.nodes();
+  const compact = layoutPrefs.density === 'compact' || (layoutPrefs.density === 'auto' && nodes.length > COMPACT_NODES);
+  pad = compact ? COMPACT_PADDING : BOX_PADDING;
   nodes.forEach((n) => {
     const shape: ElkShape = { id: n.id() };
     if (!n.isParent()) {
@@ -105,7 +125,7 @@ export async function flowLayout(cy: Core): Promise<boolean> {
     } else {
       shape.children = [];
       // Padding is a per-box option: the root's does not carry down to nested boxes.
-      shape.layoutOptions = { 'elk.padding': CONTAINER_PADDING };
+      shape.layoutOptions = { 'elk.padding': containerPadding() };
     }
     shapes.set(n.id(), shape);
   });
@@ -121,7 +141,11 @@ export async function flowLayout(cy: Core): Promise<boolean> {
     root.edges!.push({ id: e.id(), sources: [e.source().id()], targets: [e.target().id()] });
   });
   // A big map gets the quicker settings: the best ones take tens of seconds past a few hundred lines.
-  if (root.edges!.length > BIG_EDGES || nodes.length > BIG_NODES) root.layoutOptions = { ...OPTIONS, ...FAST  };
+  const fast = root.edges!.length > BIG_EDGES || nodes.length > BIG_NODES;
+  root.layoutOptions = {
+    ...OPTIONS, ...(fast ? FAST : {}), ...(compact ? COMPACT : {}),
+    'elk.direction': layoutPrefs.direction === 'right' ? 'RIGHT' : 'DOWN',
+  };
 
   const result = (await elk.layout(root)) as ElkShape;
   if (gen !== generation || cy.destroyed()) return false;
@@ -162,7 +186,7 @@ export async function flowLayout(cy: Core): Promise<boolean> {
  */
 export function unroute(edges: EdgeCollection | EdgeSingular, taxi = true) {
   edges.removeStyle(ROUTE_STYLES.join(' '));
-  if (taxi) edges.style({ 'curve-style': 'round-taxi', 'taxi-direction': 'vertical', 'taxi-turn': '50%', 'taxi-turn-min-distance': 12, 'taxi-radius': 6 });
+  if (taxi) edges.style({ 'curve-style': 'round-taxi', 'taxi-direction': layoutPrefs.direction === 'right' ? 'horizontal' : 'vertical', 'taxi-turn': '50%', 'taxi-turn-min-distance': 12, 'taxi-radius': radius() });
 }
 
 const ROUTE_STYLES = [
@@ -183,15 +207,16 @@ function sizeContainer(n: NodeSingular, placed: Map<string, ElkShape>) {
     y2 = Math.max(y2, c.y! + c.height!);
   }
   if (!isFinite(x1)) return;
-  const extraLeft = Math.max(0, x1 - BOX_PADDING - s.x!);
-  const extraRight = Math.max(0, s.x! + s.width! - (x2 + BOX_PADDING));
-  const extraTop = Math.max(0, y1 - BOX_PADDING - s.y!);
-  const extraBottom = Math.max(0, s.y! + s.height! - (y2 + BOX_PADDING));
+  const extraLeft = Math.max(0, x1 - pad - s.x!);
+  const extraRight = Math.max(0, s.x! + s.width! - (x2 + pad));
+  const extraTop = Math.max(0, y1 - pad - s.y!);
+  const extraBottom = Math.max(0, s.y! + s.height! - (y2 + pad));
   const pct = (a: number, b: number) => (a + b > 0 ? `${(100 * a) / (a + b)}%` : '50%');
   n.style({
     // Cytoscape's minimum size is the body inside the padding.
-    'min-width': `${s.width! - 2 * BOX_PADDING}px`,
-    'min-height': `${s.height! - 2 * BOX_PADDING}px`,
+    'min-width': `${s.width! - 2 * pad}px`,
+    'min-height': `${s.height! - 2 * pad}px`,
+    padding: `${pad}px`,
     'min-width-bias-left': pct(extraLeft, extraRight),
     'min-width-bias-right': pct(extraRight, extraLeft),
     'min-height-bias-top': pct(extraTop, extraBottom),
@@ -205,7 +230,8 @@ function sizeContainer(n: NodeSingular, placed: Map<string, ElkShape>) {
  */
 function applyRoute(e: EdgeSingular, route: ElkEdge | undefined, placed: Map<string, ElkShape>) {
   const section = route?.sections?.[0];
-  if (!section) {
+  // Curves (Settings › Lines): ELK places the boxes, Cytoscape draws plain curves between them.
+  if (!section || layoutPrefs.lineStyle === 'curved') {
     unroute(e, false);
     return;
   }
@@ -229,7 +255,7 @@ function applyRoute(e: EdgeSingular, route: ElkEdge | undefined, placed: Map<str
   e.scratch('elkRoute', section); // for debugging: compare with e.segmentPoints()
   e.style({
     'curve-style': 'round-segments',
-    'segment-radius': 6,
+    'segment-radius': radius(),
     'edge-distances': 'endpoints',
     'source-endpoint': `${s.x - sc.x}px ${s.y - sc.y}px`,
     'target-endpoint': `${t.x - tc.x}px ${t.y - tc.y}px`,
@@ -246,4 +272,22 @@ function applyRoute(e: EdgeSingular, route: ElkEdge | undefined, placed: Map<str
 function centre(n: NodeSingular, placed: Map<string, ElkShape>) {
   const s = placed.get(n.id());
   return s ? { x: s.x! + s.width! / 2, y: s.y! + s.height! / 2 } : n.position();
+}
+
+/** The routed look of [edges] (curve, ends, bends), to put back with [restoreRoutes] after a box is moved back. */
+export function saveRoutes(edges: EdgeCollection): Map<string, Record<string, string>> {
+  const saved = new Map<string, Record<string, string>>();
+  edges.forEach((e) => {
+    saved.set(e.id(), Object.fromEntries(ROUTE_STYLES.map((p) => [p, e.style(p) as string])));
+  });
+  return saved;
+}
+
+export function restoreRoutes(cy: Core, saved: Map<string, Record<string, string>>) {
+  cy.batch(() => {
+    for (const [id, styles] of saved) {
+      const e = cy.getElementById(id);
+      if (e.nonempty()) e.style(styles);
+    }
+  });
 }

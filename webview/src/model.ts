@@ -159,8 +159,8 @@ export type HostMessage =
   /** The debugger paused (a stack) or resumed (no stack). */
   | { type: 'stack'; stack?: DebugStack | null }
   | ({ type: 'capabilities' } & Capabilities)
-  /** Everything the UI stored for this project (saved views...), sent once after ready. */
-  | { type: 'stored'; data: Record<string, string> }
+  /** Everything the UI stored: for this project (saved views), and for the user (settings). Sent once after ready. */
+  | { type: 'stored'; data: Record<string, string>; user?: Record<string, string> }
   /** Methods with a breakpoint inside them. */
   | { type: 'breakpoints'; nodeIds: string[] }
   /** Review comments of the pull request under review; an error when they could not be read. */
@@ -179,8 +179,8 @@ export type UiMessage =
   | { type: 'openUrl'; url: string }
   /** A script error in the page, for the host's log. */
   | { type: 'log'; text: string; level?: 'info' | 'error' }
-  /** Stores a value for this project; null deletes it. */
-  | { type: 'store'; key: string; value: string | null }
+  /** Stores a value for this project (saved views), or for the user across projects (settings); null deletes it. */
+  | { type: 'store'; key: string; value: string | null; scope?: 'project' | 'user' }
   /** Opens the IDE's diff viewer: the box's file at the base revision against now, at the box. */
   | { type: 'diff'; nodeId: string }
   /** Runs an IDE refactoring; [name] is the new name for rename. */

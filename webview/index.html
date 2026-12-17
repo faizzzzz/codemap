@@ -29,6 +29,9 @@
               <option value="selected">On select</option>
             </select>
           </label>
+          <label title="Let boxes be dragged to new places (otherwise dragging moves the view; Alt-drag moves one box)">
+            <input type="checkbox" id="move-boxes" /> Move boxes
+          </label>
           <hr />
           <label title="Clicking a method or class shows its code in the editor, without leaving the map">
             <input type="checkbox" id="open-on-click" checked /> Open code on click
@@ -73,6 +76,7 @@
       <button id="refresh" title="Rebuild the map from scratch">Rebuild</button>
       <button id="views" title="Saved views: come back to a slice of the map, such as &quot;checkout flow&quot;">Views</button>
       <button id="side-toggle" title="Show or hide the side panel (changes, inspector, call stack)">Panel</button>
+      <button id="settings-button" title="Settings: colours, layout direction, mouse and keyboard (Ctrl+,)" aria-label="Settings">⚙</button>
     </header>
     <div id="body">
       <main>

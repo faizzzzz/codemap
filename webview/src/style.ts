@@ -23,7 +23,18 @@ export interface Palette {
   path: string;
 }
 
-export function palette(t: Theme): Palette {
+/** Colours for the theme; [scheme] 'colorblind' swaps the change colours for a colour-blind-safe set (Okabe–Ito). */
+export function palette(t: Theme, scheme: 'standard' | 'colorblind' = 'standard'): Palette {
+  const p = basePalette(t);
+  if (scheme === 'colorblind') {
+    Object.assign(p, t.dark
+      ? { added: '#56b4e9', modified: '#e69f00', removed: '#cc79a7', up: '#2fbf8f', down: '#f0e442' }
+      : { added: '#0072b2', modified: '#c77c00', removed: '#a6528a', up: '#009e73', down: '#8c7d00' });
+  }
+  return p;
+}
+
+function basePalette(t: Theme): Palette {
   return t.dark
     ? {
         bg: t.background || '#1e1f22', fg: t.foreground || '#dfe1e5', muted: '#868a91',
@@ -52,33 +63,43 @@ function mix(a: string, b: string, t: number): string {
 
 const BREAKPOINT_DOT = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="4" fill="#e5534b"/></svg>')}`;
 
-export function stylesheet(t: Theme, edgeMode: EdgeMode = 'faint'): StylesheetJson {
-  const p = palette(t);
+/** How the map is drawn; [scheme] picks the change colours, [textScale] the text and box size. */
+export function stylesheet(t: Theme, edgeMode: EdgeMode = 'faint', scheme: 'standard' | 'colorblind' = 'standard', textScale = 1): StylesheetJson {
+  const p = palette(t, scheme);
+  const z = (n: number) => Math.round(n * textScale * 10) / 10;
   // How strongly a change colours a box's fill: light themes need less to read as coloured.
   const tint = t.dark ? 0.42 : 0.26;
   return [
     {
       selector: 'node',
       style: {
-        label: 'data(label)', color: p.fg, 'font-size': 11, 'font-family': 'Inter, Segoe UI, system-ui, sans-serif',
+        label: 'data(label)', color: p.fg, 'font-size': z(11), 'font-family': 'Inter, Segoe UI, system-ui, sans-serif',
         'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle',
-        width: 'data(w)', height: 28, 'background-color': p.cls, 'border-width': 1, 'border-color': p.containerBorder,
+        width: 'data(w)', height: z(28), 'background-color': p.cls, 'border-width': 1, 'border-color': p.containerBorder,
       },
     },
     { selector: 'node.package', style: { 'background-color': p.container, 'font-weight': 'bold' } },
     { selector: 'node.interface', style: { 'background-color': p.iface, 'border-style': 'dashed' } },
     { selector: 'node.enum', style: { 'background-color': p.enm } },
-    { selector: 'node.method', style: { 'background-color': p.method, height: 22, 'font-size': 10 } },
-    { selector: 'node.field', style: { shape: 'rectangle', height: 18, 'font-size': 9.5, 'font-style': 'italic', 'background-color': p.container, 'border-style': 'dashed' } },
+    { selector: 'node.method', style: { 'background-color': p.method, height: z(22), 'font-size': z(10) } },
+    { selector: 'node.field', style: { shape: 'rectangle', height: z(18), 'font-size': z(9.5), 'font-style': 'italic', 'background-color': p.container, 'border-style': 'dashed' } },
     {
       selector: ':parent',
       style: {
         'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 17, 'compound-sizing-wrt-labels': 'exclude', 'background-opacity': 0.45,
-        'background-color': p.container, 'border-color': p.containerBorder, padding: '14px', 'font-size': 11,
+        'background-color': p.container, 'border-color': p.containerBorder, padding: '14px', 'font-size': z(11),
         color: p.muted, 'font-weight': 'bold',
       },
     },
     { selector: ':parent.class, :parent.interface, :parent.enum', style: { 'background-color': p.cls, 'background-opacity': 0.25 } },
+    // Zoomed far out, a container's name sits large in its middle (sized in main.ts), so the map stays readable.
+    {
+      selector: ':parent.far',
+      style: {
+        'text-valign': 'center', 'text-margin-y': 0, color: p.fg, 'text-background-color': p.bg, 'text-background-opacity': 0.75,
+        'text-background-padding': '3px', 'text-background-shape': 'roundrectangle',
+      },
+    },
 
     // Review roles: what changed, what calls it (up), what it calls (down).
     { selector: 'node.role-context', style: { opacity: 0.5 } },
