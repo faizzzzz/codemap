@@ -53,8 +53,16 @@
         },
         "codemap.compare": {
           "type": "string",
-          "enum": ["off", "head", "branch"],
-          "enumDescriptions": ["No comparison", "Uncommitted changes (against HEAD)", "Everything on this branch since it left the default branch"],
+          "enum": [
+            "off",
+            "head",
+            "branch"
+          ],
+          "enumDescriptions": [
+            "No comparison",
+            "Uncommitted changes (against HEAD)",
+            "Everything on this branch since it left the default branch"
+          ],
           "default": "off",
           "description": "What the map marks as changed when it first opens in a workspace. The Compare menu on the map changes it per workspace."
         },
@@ -71,11 +79,14 @@
     "compile": "tsc -p .",
     "build": "npm run build:webview && npm run compile",
     "test": "tsc -p . && node --test \"out/vscode/src/test/*.test.js\"",
+    "test:integration": "npm run build && node out/vscode/src/test/integration/run.js",
+    "demo": "tsc -p . && node out/vscode/src/test/fixture.js",
     "watch": "tsc -p . --watch"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/vscode": "~1.90.0",
+    "@vscode/test-electron": "^2.5.2",
     "typescript": "^7.0.2"
   }
 }

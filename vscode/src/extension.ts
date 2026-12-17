@@ -16,7 +16,14 @@ const STORE_KEY = 'codemap.ui.store';
 const EMPTY_RETRIES = 8;
 const EMPTY_RETRY_MS = 4000;
 
-export function activate(context: vscode.ExtensionContext) {
+/** What the extension gives back from activate(), for the integration tests. */
+export interface CodeMapApi {
+  /** Builds the map (without opening it) and resolves with the first one [accept] takes, or rejects after [timeoutMs]. */
+  waitForGraph(accept: (g: CodeGraph) => boolean, timeoutMs: number): Promise<CodeGraph>;
+  setCompareMode(mode: CompareMode): void;
+}
+
+export function activate(context: vscode.ExtensionContext): CodeMapApi {
   const log = vscode.window.createOutputChannel('CodeMap', { log: true });
   const service = new MapService(context, log);
   context.subscriptions.push(
@@ -35,6 +42,28 @@ export function activate(context: vscode.ExtensionContext) {
   if (context.extensionMode === vscode.ExtensionMode.Development && vscode.workspace.workspaceFolders?.length && !MapPanel.current) {
     MapPanel.show(context, service, log);
   }
+  return {
+    waitForGraph(accept, timeoutMs) {
+      service.start();
+      return new Promise((resolve, reject) => {
+        let last: CodeGraph | undefined;
+        const timer = setTimeout(() => {
+          sub.dispose();
+          const count = (xs: { kind: string }[]) => Object.entries(xs.reduce<Record<string, number>>((m, x) => ({ ...m, [x.kind]: (m[x.kind] ?? 0) + 1 }), {}));
+          const seen = last ? `last map: nodes ${JSON.stringify(count(last.nodes))}, edges ${JSON.stringify(count(last.edges))}, comparison ${JSON.stringify(last.comparison)}, changed ${last.nodes.filter((n) => n.diff).map((n) => `${n.name}:${n.diff}`).join(' ')}` : 'no map at all';
+          reject(new Error(`no matching map within ${timeoutMs} ms; ${seen}`));
+        }, timeoutMs);
+        const sub = service.onGraph((g) => {
+          last = g;
+          if (!accept(g)) return;
+          clearTimeout(timer);
+          setTimeout(() => sub.dispose());
+          resolve(g);
+        });
+      });
+    },
+    setCompareMode: (mode) => service.setCompareMode(mode),
+  };
 }
 
 export function deactivate() {}
@@ -338,7 +367,8 @@ class MapPanel {
         if (m.url.startsWith('https://')) void vscode.env.openExternal(vscode.Uri.parse(m.url));
         break;
       case 'log':
-        this.log.error(`Page error: ${m.text}`);
+        if (m.level === 'info') this.log.info(`Page: ${m.text}`);
+        else this.log.error(`Page error: ${m.text}`);
         break;
     }
   }

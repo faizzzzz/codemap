@@ -36,6 +36,9 @@ interface MappedFile {
  *  - a file whose only changes are outside every declaration (imports) marks its top-level classes modified.
  * Removed methods need the language's symbols for the base text; without them, none are reported.
  */
+/** A line (whitespace removed) that only closes a block. */
+const CLOSER = /^([})\]];?,?)+$|^end;?$/;
+
 export async function annotate(
   graph: CodeGraph,
   snap: GitSnapshot,
@@ -116,12 +119,15 @@ export async function annotate(
     }
 
     if (f.baseText !== null && deletedBase.size) {
-      for (const b of await baseDeclarations(workspaceRel(f.basePath), snap.base!, baseText, base)) {
+      const baseDecls = await baseDeclarations(workspaceRel(f.basePath), snap.base!, baseText, base);
+      for (const b of baseDecls) {
         if (b.module) continue;
         let nonBlankCount = 0;
         let deletedCount = 0;
         for (let i = b.startLine; i <= b.endLine; i++) {
-          if (!baseLines[i]) continue;
+          // Blank lines, and lines that only close a block ("}", ");", "end"): a diff may pair those
+          // with any other such line, so they say nothing about whether the declaration survived.
+          if (!baseLines[i] || CLOSER.test(baseLines[i])) continue;
           nonBlankCount++;
           if (deletedBase.has(i)) deletedCount++;
         }
@@ -174,15 +180,44 @@ export async function annotate(
   return { ...graph, nodes, edges, comparison: { ...comparison, files } };
 }
 
-/** Declarations in a file's base revision, read through the language's symbol provider. */
+/**
+ * Declarations in a file's base revision, read through the language's symbol provider. The old text
+ * is opened as an unsaved document in the file's language: language servers such as TypeScript's
+ * only read real and unsaved files, not the codemap-base: documents the diff editor shows.
+ */
 export async function baseDeclarations(relPath: string, rev: string, text: string, base: BaseTextProvider): Promise<Decl[]> {
   try {
-    const uri = base.uriFor(relPath, rev, text);
-    const doc = await vscode.workspace.openTextDocument(uri);
-    const symbols = await vscode.commands.executeCommand<Array<vscode.DocumentSymbol | vscode.SymbolInformation> | undefined>(
-      'vscode.executeDocumentSymbolProvider', uri);
+    const language = await languageOf(relPath);
+    const doc = language
+      ? await vscode.workspace.openTextDocument({ language, content: text })
+      : await vscode.workspace.openTextDocument(base.uriFor(relPath, rev, text));
+    const symbols = await symbolsOf(doc.uri);
     return symbols ? declarations(doc, relPath, symbols).decls : [];
   } catch {
     return [];
+  }
+}
+
+/** A language server answers once it has read the document: ask again briefly while it says nothing. */
+async function symbolsOf(uri: vscode.Uri) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const symbols = await vscode.commands.executeCommand<Array<vscode.DocumentSymbol | vscode.SymbolInformation> | undefined>(
+      'vscode.executeDocumentSymbolProvider', uri);
+    if (symbols?.length) return symbols;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return undefined;
+}
+
+/** The language of the workspace file at [relPath], or of another workspace file with its extension. */
+async function languageOf(relPath: string): Promise<string | undefined> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) return undefined;
+  try {
+    return (await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder.uri, relPath))).languageId;
+  } catch {
+    // Deleted since the base revision: any open file with the same extension tells the language.
+    const ext = relPath.slice(relPath.lastIndexOf('.'));
+    return vscode.workspace.textDocuments.find((d) => d.uri.path.endsWith(ext))?.languageId;
   }
 }

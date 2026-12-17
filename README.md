@@ -79,7 +79,7 @@ cd vscode; npm install; npm run build
 
 Then open the `vscode` folder in VS Code and press F5, or run `code --extensionDevelopmentPath=<path to vscode> <project>`. Run **CodeMap: Open Map** from the Command Palette.
 
-**Tests** (no IDE needed): each extractor maps a small sample project and checks its packages, classes, methods, calls, call sites, inheritance, fields and base revisions. Java, Kotlin and Python have their own; the general extractor is tested on Groovy and against the Java extractor's answers.
+**Unit tests** (no IDE window needed): each extractor maps a small sample project and checks its packages, classes, methods, calls, call sites, inheritance, fields and base revisions. Java, Kotlin and Python have their own; the general extractor is tested on Groovy and against the Java extractor's answers.
 
 ```powershell
 cd intellij; .\gradlew.bat test
@@ -90,6 +90,22 @@ cd vscode; npm test
 ```
 
 A new language with a dedicated extractor gets a test like `intellij/src/test/kotlin/dev/codemap/extract/PythonExtractTest.kt`.
+
+**VS Code integration test:** opens a TypeScript demo project in a real VS Code with the extension (your installed VS Code, in a separate throwaway profile) and checks its map: classes, an interface, module functions, calls across files and their call sites, inheritance, and the changed, added and removed methods against the last commit.
+
+```powershell
+cd vscode; npm run test:integration
+```
+
+To try the extension by hand on the same demo, create it, then open it with the extension loaded:
+
+```powershell
+cd vscode; npm run demo -- C:\temp\codemap-demo
+```
+
+```powershell
+code --extensionDevelopmentPath=C:\Coding\CodeMap\vscode C:\temp\codemap-demo
+```
 
 ## Roadmap
 

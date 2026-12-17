@@ -116,9 +116,13 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
             if (f.baseText != null && !deletedBaseLines.isEmpty) {
                 val basePath = "${snap.root}/${f.basePath}"
                 val baseDecls = LanguageSupport.forPath(basePath)?.baseDeclarations(project, basePath, base).orEmpty()
+                // Lines that only close a block ("}", ");", "end") are ignored like blank ones: a diff may pair
+                // them with any other such line, so they say nothing about whether the declaration survived.
+                val closers = closerLines(base)
                 for (b in baseDecls) {
-                    val nonBlank = b.endLine - b.startLine + 1 - blankBase.count(b.startLine, b.endLine)
-                    if (nonBlank == 0 || deletedBaseLines.count(b.startLine, b.endLine) != nonBlank) continue
+                    val meaningful = BitSet().apply { set(b.startLine, b.endLine + 1); andNot(blankBase); andNot(closers) }
+                    val deleted = (meaningful.clone() as BitSet).apply { and(deletedBaseLines) }
+                    if (meaningful.isEmpty || deleted.cardinality() != meaningful.cardinality()) continue
                     val pkgId = Ids.pkg(b.pkg)
                     if (pkgId !in nodes && pkgId !in ghosts) ghosts[pkgId] = GraphNode(pkgId, Kinds.PACKAGE, b.pkg.ifEmpty { "(default)" })
                     if (b.kind == Kinds.CLASS) {
@@ -189,6 +193,15 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
             val blank = BitSet()
             text.split('\n').forEachIndexed { i, line -> if (line.isBlank()) blank.set(i) }
             return blank
+        }
+
+        private val CLOSER = Regex("""^([})\]];?,?)+$|^end;?$""")
+
+        /** Lines that only close a block, whitespace aside (0-based). */
+        fun closerLines(text: String): BitSet {
+            val closers = BitSet()
+            text.split('\n').forEachIndexed { i, line -> if (CLOSER.matches(line.filterNot(Char::isWhitespace))) closers.set(i) }
+            return closers
         }
 
         /** Set bits in [from, toInclusive]. */
