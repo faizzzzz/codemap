@@ -3,8 +3,8 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
     id("java")
-    id("org.jetbrains.kotlin.jvm") version "2.1.20"
-    id("org.jetbrains.intellij.platform") version "2.6.0"
+    id("org.jetbrains.kotlin.jvm") version "2.4.21"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
 group = "dev.codemap"
@@ -13,6 +13,14 @@ version = providers.gradleProperty("codemapVersion").getOrElse("0.1.0")
 
 kotlin {
     jvmToolchain(21)
+    // IntelliJ 2025.1 ships the Kotlin 2.1 standard library: compile against that API so the plugin runs on it.
+    compilerOptions {
+        apiVersion = org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1
+        languageVersion = org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1
+        // Call the platform's default interface methods instead of copying them into our classes,
+        // which would make us override internal and deprecated methods we never touch.
+        jvmDefault = org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.NO_COMPATIBILITY
+    }
 }
 
 repositories {
@@ -56,7 +64,7 @@ intellijPlatform {
     pluginVerification {
         ides {
             if (providers.gradleProperty("verifyIdes").orNull == "recommended") recommended()
-            else ide(IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.7.2")
+            else create(IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.7.2")
         }
     }
     // Release builds are signed and published with secrets from the environment (CI), never from the repository.
@@ -100,7 +108,7 @@ val npm = if (isWindows) "npm.cmd" else "npm"
 val webviewDir = layout.projectDirectory.dir("../webview")
 val webviewOut = layout.buildDirectory.dir("generated/webview")
 
-val npmInstall by tasks.registering(Exec::class) {
+val npmInstall = tasks.register<Exec>("npmInstall") {
     group = "webview"
     workingDir = webviewDir.asFile
     commandLine(npm, "install")
@@ -108,7 +116,7 @@ val npmInstall by tasks.registering(Exec::class) {
     outputs.dir(webviewDir.dir("node_modules"))
 }
 
-val buildWebview by tasks.registering(Exec::class) {
+val buildWebview = tasks.register<Exec>("buildWebview") {
     group = "webview"
     dependsOn(npmInstall)
     workingDir = webviewDir.asFile
