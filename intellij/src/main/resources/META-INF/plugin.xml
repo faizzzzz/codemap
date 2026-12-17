@@ -1,18 +1,27 @@
 <idea-plugin>
-    <id>dev.codemap.intellij</id>
+    <id>dev.codemap</id>
     <name>CodeMap</name>
     <vendor>CodeMap</vendor>
     <description><![CDATA[
-    A live architecture map of your code, built for reviewing changes.
+    <p>A live architecture map of your code, built for <b>reviewing changes</b>.</p>
+    <p>See packages, classes and the calls between methods instead of lines of code. Changes on your branch,
+    in your working copy or in a pull request are marked on the map, with what they affect up and down the call stack.</p>
     <ul>
-      <li>Packages, classes and method call graphs instead of lines of code.</li>
-      <li>Updates as the code changes.</li>
-      <li>Review mode: see what changed and what it affects up and down the call stack.</li>
+      <li><b>Review mode:</b> only the changes and the code they call or that calls them; changes listed riskiest first.</li>
+      <li><b>Pull requests:</b> check out a GitHub PR and review it on the map; review comments appear on the boxes.</li>
+      <li><b>Live:</b> the map follows your edits and the editor caret; click a box to see its code.</li>
+      <li><b>Work from the map:</b> rename and safe delete, breakpoints, find the tests that reach a change.</li>
+      <li><b>Every language the IDE understands:</b> Java, Kotlin and Python in depth; JavaScript, TypeScript, Go, PHP, Ruby, Rust and more through the IDE's own structure and references.</li>
     </ul>
+    <p>Open it from <b>View › Tool Windows › CodeMap</b>.</p>
     ]]></description>
+    <change-notes><![CDATA[
+    <p>0.1.0: first release.</p>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
-    <depends>com.intellij.java</depends>
+    <!-- Java and Kotlin are mapped in depth where the Java plugin is installed; other IDEs (PyCharm, WebStorm, GoLand...) still map their languages. -->
+    <depends optional="true" config-file="codemap-java.xml">com.intellij.java</depends>
     <!-- Python files are mapped when the Python plugin is installed. -->
     <depends optional="true" config-file="codemap-python.xml">PythonCore</depends>
 
@@ -22,7 +31,6 @@
     </extensionPoints>
 
     <extensions defaultExtensionNs="dev.codemap">
-        <language implementation="dev.codemap.extract.JvmSupport"/>
         <!-- Every other language the IDE understands; after the dedicated ones, which read more (inheritance, fields). -->
         <language implementation="dev.codemap.extract.GenericSupport" order="last"/>
     </extensions>

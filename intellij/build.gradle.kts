@@ -1,3 +1,4 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
@@ -7,7 +8,8 @@ plugins {
 }
 
 group = "dev.codemap"
-version = "0.1.0"
+// One version for the plugin and the VS Code extension: see ../vscode/package.json.
+version = providers.gradleProperty("codemapVersion").getOrElse("0.1.0")
 
 kotlin {
     jvmToolchain(21)
@@ -48,6 +50,23 @@ intellijPlatform {
             sinceBuild = "251"
             untilBuild = provider { null }
         }
+    }
+    // gradlew verifyPlugin: checks the plugin against real IDEs for missing or removed APIs.
+    // -PverifyIdes=recommended checks every IDE JetBrains recommends for this version range (several GB of downloads).
+    pluginVerification {
+        ides {
+            if (providers.gradleProperty("verifyIdes").orNull == "recommended") recommended()
+            else ide(IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.7.2")
+        }
+    }
+    // Release builds are signed and published with secrets from the environment (CI), never from the repository.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
     }
 }
 

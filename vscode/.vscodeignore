@@ -5,3 +5,5 @@ tsconfig.json
 out/webview/**
 .vscode/**
 out/vscode/src/test/**
+*.vsix
+.gitignore

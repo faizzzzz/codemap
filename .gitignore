@@ -14,3 +14,7 @@ out/
 
 # VS Code extension: built copy of the web UI
 vscode/media/
+
+# VS Code extension: licence copied in at packaging time, and the packaged extension
+vscode/LICENSE
+vscode/*.vsix

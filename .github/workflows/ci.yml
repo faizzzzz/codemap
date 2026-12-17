@@ -1,0 +1,64 @@
+# Every push and pull request: build the shared web UI, and run both IDEs' tests.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  vscode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            webview/package-lock.json
+            vscode/package-lock.json
+      - run: npm ci
+        working-directory: webview
+      - run: npx tsc --noEmit -p .
+        working-directory: webview
+      - run: npm ci
+        working-directory: vscode
+      - name: Unit tests
+        run: npm test
+        working-directory: vscode
+      - name: Integration test (downloads VS Code, runs it headless)
+        run: xvfb-run -a npm run test:integration
+        working-directory: vscode
+      - name: Package the extension
+        run: npm run package
+        working-directory: vscode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codemap-vscode
+          path: vscode/codemap.vsix
+
+  intellij:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webview/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests
+        run: ./gradlew test --console=plain
+        working-directory: intellij
+      - name: Build and verify the plugin
+        run: ./gradlew buildPlugin verifyPlugin --console=plain
+        working-directory: intellij
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codemap-intellij
+          path: intellij/build/distributions/*.zip

@@ -1,0 +1,6 @@
+<idea-plugin>
+    <!-- Java and Kotlin, read through UAST. Only in IDEs with the Java plugin (IntelliJ IDEA, Android Studio). -->
+    <extensions defaultExtensionNs="dev.codemap">
+        <language implementation="dev.codemap.extract.JvmSupport"/>
+    </extensions>
+</idea-plugin>

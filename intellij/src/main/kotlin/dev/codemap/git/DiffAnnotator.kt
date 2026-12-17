@@ -10,7 +10,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiManager
 import dev.codemap.extract.GraphExtractor
-import dev.codemap.extract.Ids
 import dev.codemap.extract.LanguageSupport
 import dev.codemap.model.CodeGraph
 import dev.codemap.model.Comparison
@@ -123,7 +122,7 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
                     val meaningful = BitSet().apply { set(b.startLine, b.endLine + 1); andNot(blankBase); andNot(closers) }
                     val deleted = (meaningful.clone() as BitSet).apply { and(deletedBaseLines) }
                     if (meaningful.isEmpty || deleted.cardinality() != meaningful.cardinality()) continue
-                    val pkgId = Ids.pkg(b.pkg)
+                    val pkgId = "pkg:" + b.pkg.ifEmpty { "<default>" } // as Ids.pkg, without loading Java-only classes
                     if (pkgId !in nodes && pkgId !in ghosts) ghosts[pkgId] = GraphNode(pkgId, Kinds.PACKAGE, b.pkg.ifEmpty { "(default)" })
                     if (b.kind == Kinds.CLASS) {
                         val id = "cls:${b.qname}"

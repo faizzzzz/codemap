@@ -1,0 +1,75 @@
+# Push a tag such as v0.1.0 to release: both packages are built, attached to a GitHub release,
+# and published to the marketplaces when their tokens are set as repository secrets:
+#   PUBLISH_TOKEN (JetBrains Marketplace), CERTIFICATE_CHAIN, PRIVATE_KEY, PRIVATE_KEY_PASSWORD (plugin signing)
+#   VSCE_PAT (Visual Studio Marketplace)
+# Without a token, that marketplace is skipped and the package is only attached to the release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+      HAS_JETBRAINS_TOKEN: ${{ secrets.PUBLISH_TOKEN != '' }}
+      HAS_VSCE_TOKEN: ${{ secrets.VSCE_PAT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Check the tag matches both versions
+        run: |
+          v="${VERSION#v}"
+          grep -q "\"version\": \"$v\"" vscode/package.json || { echo "vscode/package.json is not at $v"; exit 1; }
+
+      - name: Build the IntelliJ plugin
+        working-directory: intellij
+        run: |
+          if [ -n "$CERTIFICATE_CHAIN" ]; then task=signPlugin; else task=buildPlugin; fi
+          ./gradlew "$task" -PcodemapVersion="${VERSION#v}" --console=plain
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+
+      - name: Build the VS Code extension
+        working-directory: vscode
+        run: |
+          (cd ../webview && npm ci)
+          npm ci
+          npm run package
+
+      - name: Attach both to a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" --generate-notes intellij/build/distributions/*.zip vscode/codemap.vsix
+
+      - name: Publish to the JetBrains Marketplace
+        if: env.HAS_JETBRAINS_TOKEN == 'true'
+        working-directory: intellij
+        run: ./gradlew publishPlugin -PcodemapVersion="${VERSION#v}" --console=plain
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+
+      - name: Publish to the Visual Studio Marketplace
+        if: env.HAS_VSCE_TOKEN == 'true'
+        working-directory: vscode
+        run: npx vsce publish --packagePath codemap.vsix
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}

@@ -4,7 +4,22 @@ A live architecture map of your code, built for **reviewing changes** rather tha
 Instead of a text diff, a change shows up as nodes on the map, nested in their packages and classes,
 with the functions that call it (**up the stack**) and the functions it calls (**down the stack**).
 
-An IntelliJ plugin and a VS Code extension share one graph UI.
+An IntelliJ plugin and a VS Code extension share one graph UI. MIT licensed.
+
+## Install
+
+**JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, GoLand and the rest, 2025.1 or later): **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick `codemap-<version>.zip` from a [release](https://github.com/faizzzzz/codemap/releases). Then open **View › Tool Windows › CodeMap**. Java, Kotlin and Python are mapped in depth; other languages through the IDE's own structure view and references.
+
+**VS Code** (1.90 or later): **Extensions › ⋯ › Install from VSIX…** and pick `codemap.vsix` from a release. Then run **CodeMap: Open Map** from the Command Palette.
+
+Once they are on the marketplaces, search for CodeMap there instead.
+
+### First steps
+
+1. Open the map. A big project opens on the Packages view: select a package and press Enter to see its classes.
+2. Pick what counts as changed with **Compare** on the toolbar (uncommitted, or your whole branch), or check out a pull request with **PRs**.
+3. Turn on **Review changes** to see only the changes and what they affect, riskiest first in the **Changes** panel.
+4. Click a box to see its code; drag to move around; ⚙ for colours, layout direction and shortcuts.
 
 ```
  IntelliJ plugin (Kotlin)                      VS Code extension (TypeScript)
@@ -123,6 +138,22 @@ cd vscode; npm run demo -- C:\temp\codemap-demo
 ```powershell
 code --extensionDevelopmentPath=C:\Coding\CodeMap\vscode C:\temp\codemap-demo
 ```
+
+## Release
+
+Versions: `intellij/build.gradle.kts` (or `-PcodemapVersion`) and `vscode/package.json` carry the same version.
+
+```powershell
+cd intellij; .\gradlew.bat buildPlugin verifyPlugin
+```
+
+```powershell
+cd vscode; npm run package
+```
+
+These give `intellij/build/distributions/codemap-intellij-<version>.zip` (checked by JetBrains' Plugin Verifier; `-PverifyIdes=recommended` checks every IDE JetBrains recommends, a large download) and `vscode/codemap.vsix`.
+
+**GitHub Actions:** every push runs both IDEs' tests and the plugin verifier (`.github/workflows/ci.yml`). Pushing a tag such as `v0.1.0` builds both packages, attaches them to a GitHub release, and publishes each to its marketplace when its token is a repository secret (`.github/workflows/release.yml` lists them).
 
 ## Roadmap
 

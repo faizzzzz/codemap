@@ -4,8 +4,28 @@
   "description": "A live architecture map of your code, built for reviewing changes: packages, classes and call graphs instead of lines.",
   "publisher": "codemap",
   "version": "0.1.0",
-  "private": true,
-  "license": "UNLICENSED",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/faizzzzz/codemap.git"
+  },
+  "homepage": "https://github.com/faizzzzz/codemap#readme",
+  "bugs": {
+    "url": "https://github.com/faizzzzz/codemap/issues"
+  },
+  "galleryBanner": {
+    "color": "#1E1F22",
+    "theme": "dark"
+  },
+  "keywords": [
+    "architecture",
+    "call graph",
+    "code review",
+    "pull request",
+    "diagram",
+    "dependencies",
+    "visualization"
+  ],
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -81,12 +101,16 @@
     "test": "tsc -p . && node --test \"out/vscode/src/test/*.test.js\"",
     "test:integration": "npm run build && node out/vscode/src/test/integration/run.js",
     "demo": "tsc -p . && node out/vscode/src/test/fixture.js",
-    "watch": "tsc -p . --watch"
+    "watch": "tsc -p . --watch",
+    "vscode:prepublish": "npm run build",
+    "package": "node -e \"require('fs').copyFileSync('../LICENSE', 'LICENSE')\" && vsce package --out codemap.vsix"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/vscode": "~1.90.0",
     "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^7.0.2"
-  }
+  },
+  "license": "MIT"
 }
