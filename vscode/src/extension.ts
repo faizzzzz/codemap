@@ -5,6 +5,7 @@ import type { CodeGraph, CompareMode, HostMessage, UiMessage } from '../../webvi
 import { annotate, BASE_SCHEME, BaseTextProvider, baseDeclarations } from './annotate';
 import { GitCompare, type GitSnapshot } from './git';
 import { GraphBuilder } from './graph';
+import { TsReader } from './tsreader';
 import type { Decl } from './symbols';
 
 const DEBOUNCE_MS = 500;
@@ -19,12 +20,18 @@ const EMPTY_RETRY_MS = 4000;
 const PUBLISH_EARLY_FILES = 50;
 /** During a long first read, what was read so far is saved this often. */
 const CACHE_SAVE_MS = 30_000;
+/** Calls each way around a change read ahead of the full map, for a review (the map's default depth). */
+const REVIEW_DEPTH = 2;
 
 /** What the extension gives back from activate(), for the integration tests. */
 export interface CodeMapApi {
   /** Builds the map (without opening it) and resolves with the first one [accept] takes, or rejects after [timeoutMs]. */
   waitForGraph(accept: (g: CodeGraph) => boolean, timeoutMs: number): Promise<CodeGraph>;
   setCompareMode(mode: CompareMode): void;
+  /** Resolves when the next map update has finished and no other is due (for the benchmark). */
+  waitForIdle(timeoutMs: number): Promise<void>;
+  /** No map update running or due. */
+  isIdle(): boolean;
 }
 
 export function activate(context: vscode.ExtensionContext): CodeMapApi {
@@ -67,6 +74,8 @@ export function activate(context: vscode.ExtensionContext): CodeMapApi {
       });
     },
     setCompareMode: (mode) => service.setCompareMode(mode),
+    waitForIdle: (timeoutMs) => service.waitForIdle(timeoutMs),
+    isIdle: () => service.isIdle(),
   };
 }
 
@@ -80,6 +89,7 @@ class MapService implements vscode.Disposable {
   readonly baseTexts = new BaseTextProvider();
   private readonly builder: GraphBuilder;
   private readonly git = new GitCompare();
+  private readonly compiler: TsReader;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly listeners = new Set<(g: CodeGraph) => void>();
   private readonly dirty = new Set<string>();
@@ -132,8 +142,9 @@ class MapService implements vscode.Disposable {
   }
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly log: vscode.LogOutputChannel) {
+    this.compiler = new TsReader(log);
     // What was read is kept between sessions, per workspace: reopening a big project is quick.
-    this.builder = new GraphBuilder(log, context.storageUri ? vscode.Uri.joinPath(context.storageUri, 'graph-cache.json') : undefined);
+    this.builder = new GraphBuilder(log, context.storageUri ? vscode.Uri.joinPath(context.storageUri, 'graph-cache.json') : undefined, this.compiler);
   }
 
   get compareMode(): CompareMode {
@@ -192,7 +203,23 @@ class MapService implements vscode.Disposable {
 
   private schedule(delay = DEBOUNCE_MS) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.rebuild(), delay);
+    this.due = true;
+    this.timer = setTimeout(() => { this.due = false; void this.rebuild(); }, delay);
+  }
+
+  /** An update is scheduled but has not started. */
+  private due = false;
+  private idleWaiters: Array<() => void> = [];
+
+  isIdle(): boolean {
+    return !this.running && !this.due;
+  }
+
+  waitForIdle(timeoutMs: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`the map was still updating after ${timeoutMs} ms`)), timeoutMs);
+      this.idleWaiters.push(() => { clearTimeout(timer); resolve(); });
+    });
   }
 
   private async rebuild() {
@@ -210,6 +237,10 @@ class MapService implements vscode.Disposable {
       if (this.again) {
         this.again = false;
         this.schedule(0);
+      } else if (!this.due) {
+        const waiters = this.idleWaiters;
+        this.idleWaiters = [];
+        waiters.forEach((w) => w());
       }
     }
   }
@@ -269,12 +300,24 @@ class MapService implements vscode.Disposable {
     const first = !this.graph || changed.size > 0;
     let lastSave = Date.now();
     if (first && changed.size > PUBLISH_EARLY_FILES) await publish(' (outlines; calls still being read)');
-    const asked = await this.builder.updateRelations(changed, token, (uri) => changedFiles.has(normalize(vscode.Uri.parse(uri).fsPath)),
-      async (done, total) => {
-        await publish(` (calls read for ${done} of ${total} files)`);
-        // A long first read is saved as it goes: closing VS Code midway keeps what was read.
-        if (Date.now() - lastSave > CACHE_SAVE_MS) { lastSave = Date.now(); await this.builder.saveCache(); }
-      });
+    const progress = async (done: number, total: number) => {
+      await publish(` (calls read for ${done} of ${total} files)`);
+      // A long first read is saved as it goes: closing VS Code midway keeps what was read.
+      if (Date.now() - lastSave > CACHE_SAVE_MS) { lastSave = Date.now(); await this.builder.saveCache(); }
+    };
+    const isChanged = (uri: string) => changedFiles.has(normalize(vscode.Uri.parse(uri).fsPath));
+    // 3a. The changed files first: what a review looks at.
+    let asked = changedFiles.size ? await this.builder.updateRelations(token, isChanged, progress) : 0;
+    // 3b. While the rest of the project is still unread, a review needs the changes' callers and callees
+    // now: asked method by method, a few seconds, instead of waiting for every file.
+    if (changedFiles.size && this.builder.unread() > 0 && !token.isCancellationRequested) {
+      const g = await publish(' (changed files read)');
+      const methods = g.nodes.filter((n) => n.kind === 'method' && (n.diff === 'added' || n.diff === 'modified')).map((n) => n.id);
+      const lookups = await this.builder.neighbourhood(methods, REVIEW_DEPTH, token);
+      if (lookups) await publish(` (changes and ${REVIEW_DEPTH} calls around them, ${lookups} lookups; the rest still being read)`);
+    }
+    // 3c. Everything else.
+    asked += await this.builder.updateRelations(token, undefined, progress);
     if (token.isCancellationRequested) return;
     const graph = await publish(asked ? ` (calls read for ${asked} files)` : '');
     if (asked || changed.size) await this.builder.saveCache();
@@ -296,6 +339,7 @@ class MapService implements vscode.Disposable {
   dispose() {
     clearTimeout(this.timer);
     this.cancel.cancel();
+    this.compiler.dispose();
     this.disposables.forEach((d) => d.dispose());
   }
 }

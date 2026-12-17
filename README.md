@@ -77,15 +77,16 @@ Once they are on the marketplaces, search for CodeMap there instead.
 
 Measured on popular open-source projects (shallow clones, December 2026):
 
-| Project | Map | First map | After an edit | Reopening |
-|---|---|---|---|---|
-| django (Python, IntelliJ) | 16,700 boxes, 22,000 lines | 13 s | 30 ms | same as first map (IntelliJ keeps nothing between sessions yet) |
-| guava (Java, IntelliJ) | 16,400 boxes, 28,800 lines | 6 s | 50 ms | same as first map |
-| nest (TypeScript, VS Code) | 7,400 boxes, 5,000 lines | boxes after 15 s, all calls after 5 to 7 minutes | a second or two | 2 s (from the cache) |
+| Project | Map | First map | After an edit | Switching branches | Reopening |
+|---|---|---|---|---|---|
+| django (Python, IntelliJ) | 16,700 boxes, 22,000 lines | 13 s | 30 ms | not measured yet | same as first map (IntelliJ keeps nothing between sessions yet) |
+| guava (Java, IntelliJ) | 16,400 boxes, 28,800 lines | 6 s | 50 ms | not measured yet | same as first map |
+| nest (TypeScript, VS Code) | 7,500 boxes, 5,500 call lines | 25 s, review ready in 21 s (was 6 minutes) | a second or two | 1.6 s (22 files differ) | 2 s (from the cache) |
 
-- **Where the time goes:** the first map is read once, in the background; after that only changed files are re-read. In VS Code, calls come from the language server one method at a time, which is why a large TypeScript project takes minutes the first time: the map shows its boxes at once and fills in the calls as they come (changed files first), and keeps what it read in the workspace's storage, so reopening the project is quick.
+- **Where the time goes:** the first map is read once, in the background; after that only changed files are re-read. In VS Code, the boxes come from each file's outline (most of nest's 20 s). Calls in TypeScript and JavaScript are read by the TypeScript compiler, VS Code's own copy, in one pass over the whole project in a background thread (nest: 1,500 files in 2 s; the language server took 6 minutes and found fewer calls). Other languages ask their language server one method at a time, which on a big project takes minutes the first time. Meanwhile the map shows its boxes, reads the changed files first, then the callers and callees of the changes, so a review is ready long before the rest.
+- **Switching branches, checking out a pull request, stepping through commits:** VS Code keeps the last few versions of every file it has read, so going back to a branch or commit seen before re-reads nothing, and a file whose lines moved does not make the files calling into it be read again. The cache lives in the workspace's storage, so this carries over between sessions.
 - **Large maps open on the Packages view** (over 300 classes): select a package and press Enter to see its classes. The layout runs in a background worker, so the map never freezes; a map with many lines gets quicker layout settings (django's package view: 3 s instead of 16 s). Maps of over 120 boxes are packed tighter, and zoomed far out, package and class titles grow so they stay readable. A very dense package can still lay out very wide (django's `db.models`, 544 boxes): use Review or **Show callers / callees** to work on a slice of it.
-- **Measuring:** `gradlew test --tests *ExtractBenchmarkTest -Dcodemap.benchmark=<source folder>` times the IntelliJ extractors on any project. Both IDEs log each map's size and timings (IntelliJ: idea.log, "CodeMap map"; VS Code: the CodeMap output channel).
+- **Measuring:** `gradlew test --tests *ExtractBenchmarkTest -Dcodemap.benchmark=<source folder>` times the IntelliJ extractors on any project. `npm run bench -- <git folder> [<ref>]` (in `vscode/`) times VS Code on a project: the first map with a pull-request-sized change, then switching to `<ref>` (default `HEAD~30`) and back; `CODEMAP_NO_COMPILER=1` measures the language-server path instead. Both IDEs log each map's size and timings (IntelliJ: idea.log, "CodeMap map"; VS Code: the CodeMap output channel).
 
 ## Develop
 

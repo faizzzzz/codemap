@@ -63,10 +63,13 @@ export async function run(): Promise<void> {
   const api = await vscode.extensions.getExtension<CodeMapApi>('codemap.codemap')!.activate();
   api.setCompareMode('head');
   // The language server starts in the background: wait for a map with calls and the comparison.
-  const g = await api.waitForGraph(
+  let g = await api.waitForGraph(
     (x) => x.comparison?.mode === 'head' && x.edges.some((e) => e.kind === 'calls') && x.nodes.some((n) => n.diff === 'removed'),
     TIMEOUT_MS,
   );
+  // The map is published as it fills in (changes first): check the finished one.
+  while (!api.isIdle()) await api.waitForIdle(TIMEOUT_MS);
+  g = await api.waitForGraph(() => true, TIMEOUT_MS);
   const failures: string[] = [];
   for (const [name, check] of checks) {
     try {
@@ -77,5 +80,22 @@ export async function run(): Promise<void> {
       console.log(`  FAIL ${name}`);
     }
   }
-  if (failures.length) throw new Error(`${failures.length} of ${checks.length} checks failed:\n${failures.join('\n')}`);
+  // Lines moving in a called file: the calls into it are found again by name, without asking the caller.
+  const name = 'calls survive lines moving in the called file';
+  try {
+    const total = find(g, 'method', 'total', 'Calculator');
+    const file = vscode.Uri.parse(total.fileUrl!);
+    const text = fs.readFileSync(file.fsPath, 'utf8');
+    fs.writeFileSync(file.fsPath, '\n\n\n// moved down\n' + text);
+    const moved = await api.waitForGraph((x) => {
+      const t = x.nodes.find((n) => n.id === total.id);
+      return !!t && t.offset !== total.offset && x.edges.some((e) => e.kind === 'calls');
+    }, TIMEOUT_MS);
+    edge(moved, 'calls', find(moved, 'method', 'place', 'Orders'), find(moved, 'method', 'total', 'Calculator'));
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    failures.push(`${name}: ${e instanceof Error ? e.message : e}`);
+    console.log(`  FAIL ${name}`);
+  }
+  if (failures.length) throw new Error(`${failures.length} checks failed:\n${failures.join('\n')}`);
 }

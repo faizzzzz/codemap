@@ -103,7 +103,8 @@
     "demo": "tsc -p . && node out/vscode/src/test/fixture.js",
     "watch": "tsc -p . --watch",
     "vscode:prepublish": "npm run build",
-    "package": "node -e \"require('fs').copyFileSync('../LICENSE', 'LICENSE')\" && vsce package --out codemap.vsix"
+    "package": "node -e \"require('fs').copyFileSync('../LICENSE', 'LICENSE')\" && vsce package --out codemap.vsix",
+    "bench": "npm run build && node out/vscode/src/test/bench/run.js"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

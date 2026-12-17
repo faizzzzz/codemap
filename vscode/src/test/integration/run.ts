@@ -8,7 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { createDemo } from '../fixture';
 
-function installedVsCode(): string | undefined {
+export function installedVsCode(): string | undefined {
   const candidates = [
     process.env.CODEMAP_VSCODE,
     process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe') : undefined,
@@ -48,7 +48,9 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((e) => {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  });
+}

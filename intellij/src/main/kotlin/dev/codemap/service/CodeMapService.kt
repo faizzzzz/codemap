@@ -161,11 +161,12 @@ class CodeMapService(private val project: Project) : Disposable {
                 val size = g.nodes.groupingBy { it.language ?: it.kind }.eachCount().entries.joinToString { "${it.value} ${it.key}" }
                 val summary = "${g.nodes.size} nodes ($size), ${g.edges.size} edges"
                 // Logged when the map changes shape, or when building it was slow.
-                if (summary != lastSize || extractMs + annotateMs + gitMs > SLOW_BUILD_MS) {
+                // Also when many files were read again at once (a branch switch, a pull request checked out).
+                if (summary != lastSize || extractMs + annotateMs + gitMs > SLOW_BUILD_MS || extractor.lastReread >= BULK_REREAD) {
                     lastSize = summary
                     val rt = Runtime.getRuntime()
                     val heapMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
-                    thisLogger().info("CodeMap map: $summary; git ${gitMs} ms, extract ${extractMs} ms, compare ${annotateMs} ms; IDE heap in use ${heapMb} MB")
+                    thisLogger().info("CodeMap map: $summary; git ${gitMs} ms, extract ${extractMs} ms (${extractor.lastReread} files re-read), compare ${annotateMs} ms; IDE heap in use ${heapMb} MB")
                 }
                 // Development aid: the sandbox sets codemap.dump to a file that receives every map as JSON.
                 System.getProperty("codemap.dump")?.let { path ->
@@ -184,6 +185,9 @@ class CodeMapService(private val project: Project) : Disposable {
 
     private companion object {
         const val DEBOUNCE_MS = 400
+        /** A rebuild that read this many files again is logged with its timings. */
+        private const val BULK_REREAD = 10
+
         /** A rebuild slower than this is logged with its timings even when the map did not change. */
         const val SLOW_BUILD_MS = 1000L
         const val COMPARE_KEY = "codemap.compare"

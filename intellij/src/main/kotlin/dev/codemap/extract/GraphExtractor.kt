@@ -32,6 +32,10 @@ class GraphExtractor(private val project: Project) {
 
     fun clearCache() = cache.clear()
 
+    /** Files the last [extract] read again (new or changed), and why the first few were: for the log. */
+    @Volatile var lastReread = 0
+        private set
+
     /** Where each class and method of the file sits (text offsets), from the last extraction; null if the file is not mapped. */
     fun declarations(fileUrl: String): List<Decl>? = cache[fileUrl]?.decls
 
@@ -42,6 +46,7 @@ class GraphExtractor(private val project: Project) {
         val weights = LinkedHashMap<FileGraphBuilder.EdgeKey, Int>()
         val sites = HashMap<FileGraphBuilder.EdgeKey, MutableList<CallSite>>()
         val live = HashSet<String>()
+        var reread = 0
 
         for ((vf, language) in sourceFiles()) {
             ProgressManager.checkCanceled()
@@ -49,7 +54,7 @@ class GraphExtractor(private val project: Project) {
             live += vf.url
             val stamp = psiFile.modificationStamp
             val fileGraph = cache[vf.url]?.takeIf { it.stamp == stamp }
-                ?: FileGraphBuilder(vf.url).also { language.extract(vf, psiFile, it) }
+                ?: FileGraphBuilder(vf.url).also { reread++; language.extract(vf, psiFile, it) }
                     .let { FileGraph(stamp, it.nodes, it.edges, it.sites, it.decls) }
                     .also { cache[vf.url] = it }
             fileGraph.nodes.forEach { nodes.putIfAbsent(it.id, it) }
@@ -60,6 +65,7 @@ class GraphExtractor(private val project: Project) {
             }
         }
         cache.keys.retainAll(live)
+        lastReread = reread
 
         // Keep only edges inside the project: calls into the standard library or dependencies are dropped here.
         val edges = weights.mapNotNull { (k, w) ->
