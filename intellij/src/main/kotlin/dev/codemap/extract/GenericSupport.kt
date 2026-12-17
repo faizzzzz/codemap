@@ -108,21 +108,21 @@ class GenericSupport : LanguageSupport {
             } else {
                 out.node(GraphNode(d.id, Kinds.METHOD, d.name, d.owner, file.url, offsetOf(d.element), language))
                 out.decl(d.id, Kinds.METHOD, range.startOffset, range.endOffset)
-                collectCalls(d) { target, at -> out.edge(Kinds.CALLS, d.id, target, at) }
+                collectCalls(d) { kind, target, at -> if (target != d.owner) out.edge(kind, d.id, target, at) }
             }
         }
     }
 
-    /** References from a function's body to other functions in the project. */
-    private fun collectCalls(fn: GDecl, record: (String, Int) -> Unit) {
+    /** References from a function's body to other functions (calls) and to classes (uses) in the project. */
+    private fun collectCalls(fn: GDecl, record: (String, String, Int) -> Unit) {
         fn.element.accept(object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(element: PsiElement) {
                 ProgressManager.checkCanceled()
                 for (ref in element.references) {
                     val targets = if (ref is PsiPolyVariantReference) ref.multiResolve(false).mapNotNull { it.element } else listOfNotNull(ref.resolve())
                     for (target in targets) {
-                        val id = functionId(target) ?: continue
-                        if (id != fn.id) record(id, element.textRange.startOffset + ref.rangeInElement.startOffset)
+                        val d = declOf(target) ?: continue
+                        if (d.id != fn.id) record(if (d.kind == Kinds.METHOD) Kinds.CALLS else Kinds.USES, d.id, element.textRange.startOffset + ref.rangeInElement.startOffset)
                     }
                 }
                 super.visitElement(element)
@@ -130,11 +130,14 @@ class GenericSupport : LanguageSupport {
         })
     }
 
-    /** The id of the function [target] declares (or is the name of), if it is a mapped function. */
-    private fun functionId(target: PsiElement): String? {
+    /** The mapped function or class [target] declares (or is the name of). */
+    private fun declOf(target: PsiElement): GDecl? {
         val file = target.containingFile?.virtualFile ?: return null
         val decls = declsOf(target.containingFile, file) ?: return null
-        return decls.firstOrNull { it.kind == Kinds.METHOD && (it.element == target || it.element == target.parent || nameOf(it.element) == target) }?.id
+        fun matches(d: GDecl) = d.element == target || d.element == target.parent || nameOf(d.element) == target
+        // A function first: a method's element can sit directly inside its class's element.
+        return decls.firstOrNull { it.kind == Kinds.METHOD && matches(it) }
+            ?: decls.firstOrNull { it.kind == Kinds.CLASS && (it.element == target || nameOf(it.element) == target) }
     }
 
     private fun declsOf(psiFile: PsiFile, file: VirtualFile): List<GDecl>? {

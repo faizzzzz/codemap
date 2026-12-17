@@ -18,6 +18,8 @@ object Kinds {
     /** From a method to a field it reads or writes. */
     const val READS = "reads"
     const val WRITES = "writes"
+    /** From a method (or a class body) to a class its code names without calling it: a type, an isinstance check, a class kept in a variable. */
+    const val USES = "uses"
 }
 
 data class GraphNode(

@@ -144,6 +144,8 @@ export function stylesheet(t: Theme, edgeMode: EdgeMode = 'faint', scheme: 'stan
     // A method using a field: dotted to read it, solid with a square end to write it.
     { selector: 'edge.reads', style: { 'line-style': 'dotted', 'target-arrow-shape': 'circle', 'arrow-scale': 0.6, width: 1 } },
     { selector: 'edge.writes', style: { 'target-arrow-shape': 'square', 'arrow-scale': 0.6, width: 1.5 } },
+    // Naming a class without calling it: a faint, long-dashed line with an open arrow.
+    { selector: 'edge.uses', style: { 'line-style': 'dashed', 'line-dash-pattern': [7, 4], 'target-arrow-shape': 'vee', 'arrow-scale': 0.7, width: 1, opacity: 0.55 } },
     { selector: 'edge.added', style: { 'line-color': p.added, 'target-arrow-color': p.added, opacity: 1 } },
     { selector: 'edge.removed', style: { 'line-color': p.removed, 'target-arrow-color': p.removed, 'line-style': 'dashed', opacity: 1 } },
 

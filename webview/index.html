@@ -21,6 +21,9 @@
           <label title="Draw each class's fields, with lines from the methods that read (dotted) and write (solid) them">
             <input type="checkbox" id="show-fields" /> Fields
           </label>
+          <label id="show-uses-label" title="Draw lines to classes the code names without calling them: types, isinstance checks, classes kept in variables or attributes">
+            <input type="checkbox" id="show-uses" /> Uses
+          </label>
           <label title="How call lines are drawn: all, faint until you hover or select, or only for the hovered/selected node">
             Lines
             <select id="edges">
@@ -112,6 +115,7 @@
         <svg class="ln"><line x1="1" y1="5" x2="15" y2="5" stroke-dasharray="1 2"/><path d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Overrides
         <svg class="ln"><line x1="1" y1="5" x2="16" y2="5" stroke-dasharray="1 2"/><circle class="fill" cx="18.5" cy="5" r="2.5"/></svg>Reads
         <svg class="ln"><line x1="1" y1="5" x2="16" y2="5"/><rect class="fill" x="16" y="2.5" width="5" height="5"/></svg>Writes
+        <svg class="ln" id="legend-uses" hidden><line x1="1" y1="5" x2="16" y2="5" stroke-dasharray="5 3"/><path d="M15 2 L20 5 L15 8"/></svg><span id="legend-uses-text" hidden>Uses</span>
         <svg class="ln removed"><line x1="1" y1="5" x2="15" y2="5" stroke-dasharray="4 2"/><path class="fill" d="M15 1.5 L21 5 L15 8.5 Z"/></svg>Removed call
       </span>
     </footer>

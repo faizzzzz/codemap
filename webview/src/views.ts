@@ -19,6 +19,8 @@ export interface ViewState {
   pinned: Set<string>;
   /** Draw each class's fields, with the methods that read and write them. */
   showFields: boolean;
+  /** Show › Uses: lines for classes named without being called. */
+  showUses: boolean;
   /** Text and box size (Settings › Text size). */
   textScale: number;
 }
@@ -235,11 +237,11 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
         if (methods.length) methods.forEach((m) => visible.set(m.id, 'core'));
         else visible.set(c.id, 'core');
       }
-      if (st.scope.size) addContext(ix, 'methods', visible, true);
+      if (st.scope.size) addContext(ix, 'methods', visible, true, st.showUses);
       return emit(st, ix, 'methods', visible, true);
     }
     classes.forEach((c) => visible.set(c.id, 'core'));
-    if (st.scope.size) addContext(ix, 'classes', visible);
+    if (st.scope.size) addContext(ix, 'classes', visible, false, st.showUses);
     const view = emit(st, ix, st.level, visible);
     if (st.showMethods) {
       view.hint = 'Too many methods to draw inside classes. Select a package and press Enter to see its classes with their methods.';
@@ -256,7 +258,7 @@ export function buildView(ix: GraphIndex, st: ViewState): View {
     };
   }
   for (const id of methods) visible.set(id, 'core');
-  if (st.scope.size) addContext(ix, 'methods', visible);
+  if (st.scope.size) addContext(ix, 'methods', visible, false, st.showUses);
   return emit(st, ix, st.level, visible);
 }
 
@@ -291,13 +293,13 @@ function reviewView(ix: GraphIndex, st: ViewState): View {
 }
 
 /** Adds one hop of neighbours around the core nodes, marked as context. */
-function addContext(ix: GraphIndex, level: Level, visible: Map<string, Role>, inheritance = false) {
+function addContext(ix: GraphIndex, level: Level, visible: Map<string, Role>, inheritance = false, uses = false) {
   const core = new Set(visible.keys());
   // Classes drawn as boxes of methods count as in the view, so their parents and children outside
   // it are brought in (as plain boxes) for the extends / implements lines.
   if (inheritance) for (const id of [...core]) { const c = ix.classOf(id); if (c) core.add(c); }
   for (const e of ix.graph.edges) {
-    if (!edgeShown(level, e.kind, inheritance)) continue;
+    if (!edgeShown(level, e.kind, inheritance, false, uses)) continue;
     const s = ix.repAt(level, e.source);
     const t = ix.repAt(level, e.target);
     if (!s || !t || s === t) continue;
@@ -369,7 +371,7 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
   // Inheritance edges connect class boxes, which may be containers rather than visible leaves.
   const present = (id: string) => visible.has(id) || containers.has(id);
   for (const e of ix.graph.edges) {
-    if (!edgeShown(level, e.kind, inheritance, st.showFields)) continue;
+    if (!edgeShown(level, e.kind, inheritance, st.showFields, st.showUses)) continue;
     const s = ix.repAt(level, e.source);
     const t = ix.repAt(level, e.target);
     if (!s || !t || s === t || !present(s) || !present(t)) continue;
@@ -381,6 +383,9 @@ function emit(st: ViewState, ix: GraphIndex, level: Level, visible: Map<string, 
     agg.diffs.add(e.diff ?? 'same');
     if (e.sites) agg.sites.push(...e.sites);
   }
+  // A use between two boxes already joined by a call or inheritance line adds nothing: drop it.
+  const joined = new Set([...edges.values()].filter((a) => a.kind !== 'uses').map((a) => `${a.source}->${a.target}`));
+  for (const [id, a] of edges) if (a.kind === 'uses' && joined.has(`${a.source}->${a.target}`)) edges.delete(id);
   for (const [id, a] of edges) {
     // A rolled-up edge is added/removed only if every underlying edge is.
     const diff = a.diffs.size === 1 && !a.diffs.has('same') ? [...a.diffs][0] : undefined;
@@ -405,8 +410,9 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
  * Methods show calls and overrides (plus class inheritance when drawn inside the Classes view);
  * coarser levels show calls and inheritance, since overrides would repeat it.
  */
-function edgeShown(level: Level, kind: string, inheritance = false, fields = false): boolean {
+function edgeShown(level: Level, kind: string, inheritance = false, fields = false, uses = false): boolean {
   if (kind === 'reads' || kind === 'writes') return fields && level === 'methods';
+  if (kind === 'uses') return uses;
   if (level !== 'methods') return kind !== 'overrides';
   return kind === 'calls' || kind === 'overrides' || (inheritance && (kind === 'extends' || kind === 'implements'));
 }

@@ -28,6 +28,13 @@ class JavaExtractTest : ExtractTestBase() {
                 static double round(double v) { return Math.round(v * 100) / 100.0; }
             }
         """,
+        "shop/Audit.java" to """
+            package shop;
+            public class Audit {
+                public boolean discounted(Object o) { return o instanceof TenPercent; }
+                public String name() { return Orders.class.getSimpleName(); }
+            }
+        """,
         "shop/Orders.java" to """
             package shop;
             public class Orders {
@@ -66,6 +73,14 @@ class JavaExtractTest : ExtractTestBase() {
         assertContainsAll(g.ids(Kinds.FIELD), "fld:shop.Calculator#discount", "fld:shop.Calculator#calls")
         assertContainsAll(g.edges(Kinds.WRITES), "Calculator#Calculator -> Calculator#discount", "Calculator#total -> Calculator#calls")
         assertContainsAll(g.edges(Kinds.READS), "Calculator#total -> Calculator#discount")
+    }
+
+    fun testUses() {
+        val g = map(*files)
+        val uses = g.edges(Kinds.USES)
+        // A field's type, a parameter's type, instanceof, a class literal.
+        assertContainsAll(uses, "Calculator -> Discount", "Calculator#Calculator -> Discount", "Audit#discounted -> TenPercent", "Audit#name -> Orders")
+        assertFalse("a class does not use itself", uses.any { it.substringBefore(" ->").substringBefore('#') == it.substringAfter("-> ") })
     }
 
     fun testBaseDeclarations() {

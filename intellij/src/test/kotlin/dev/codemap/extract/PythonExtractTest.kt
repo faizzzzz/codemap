@@ -42,6 +42,16 @@ class PythonExtractTest : ExtractTestBase() {
                 def place(self, base):
                     return self.calc.total(base)
         """,
+        "shop/registry.py" to """
+            from shop.pricing import Calculator, TenPercent
+
+
+            class Registry:
+                calculator_class = Calculator
+
+                def is_ten(self, d):
+                    return isinstance(d, TenPercent)
+        """,
         "tests/test_orders.py" to """
             from shop.orders import Orders
 
@@ -77,6 +87,15 @@ class PythonExtractTest : ExtractTestBase() {
         assertContainsAll(g.ids(Kinds.FIELD), "fld:shop.pricing.Calculator#discount", "fld:shop.orders.Orders#calc")
         assertContainsAll(g.edges(Kinds.WRITES), "Calculator#__init__ -> Calculator#discount")
         assertContainsAll(g.edges(Kinds.READS), "Orders#place -> Orders#calc")
+    }
+
+    fun testUses() {
+        val g = map(*files)
+        val uses = g.edges(Kinds.USES)
+        // A class kept in a class attribute, an isinstance check, a parameter's type annotation.
+        assertContainsAll(uses, "Registry -> Calculator", "Registry#is_ten -> TenPercent", "Calculator#__init__ -> Discount")
+        // Creating an object is a call to its constructor, not a use.
+        assertFalse(uses.toString(), "Orders#__init__ -> Calculator" in uses)
     }
 
     fun testBaseDeclarations() {

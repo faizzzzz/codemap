@@ -30,6 +30,13 @@ import org.jetbrains.uast.UastPostfixOperator
 import org.jetbrains.uast.UastPrefixOperator
 import org.jetbrains.uast.toUElement
 import org.jetbrains.uast.visitor.AbstractUastVisitor
+import org.jetbrains.uast.UClassLiteralExpression
+import org.jetbrains.uast.ULocalVariable
+import org.jetbrains.uast.UTypeReferenceExpression
+import com.intellij.psi.PsiArrayType
+import com.intellij.psi.PsiClassType
+import com.intellij.psi.PsiType
+import com.intellij.psi.PsiWildcardType
 
 /** Java and Kotlin, read through UAST so both share one code path. */
 class JvmSupport : LanguageSupport {
@@ -58,6 +65,8 @@ class JvmSupport : LanguageSupport {
 
             for (uField in uClass.fields) {
                 val psiField = uField.javaPsi as? com.intellij.psi.PsiField ?: continue
+                // A field's type is something the class uses (injected services, collaborators).
+                classesIn(psiField.type).filter { it != classId }.forEach { out.edge(Kinds.USES, classId, it, offsetOf(uField)) }
                 // Enum constants and Kotlin's generated fields (object INSTANCE, Companion) are not state worth drawing.
                 if (psiField is com.intellij.psi.PsiEnumConstant || psiField.name in GENERATED_FIELDS || psiField.name.startsWith("$")) continue
                 val fieldId = Ids.field(psiField) ?: continue
@@ -73,7 +82,11 @@ class JvmSupport : LanguageSupport {
                 uMethod.accept(CallCollector(
                     { target, offset -> out.edge(Kinds.CALLS, methodId, target, offset) },
                     { field, write, offset -> out.edge(if (write) Kinds.WRITES else Kinds.READS, methodId, field, offset) },
+                    { target, offset -> if (target != classId) out.edge(Kinds.USES, methodId, target, offset) },
                 ))
+                // Parameter and return types.
+                (uMethod.javaPsi.parameterList.parameters.map { it.type } + listOfNotNull(uMethod.javaPsi.returnType))
+                    .forEach { t -> classesIn(t).filter { it != classId }.forEach { out.edge(Kinds.USES, methodId, it, offsetOf(uMethod)) } }
                 // Lets the UI follow a call to an interface/base method into its implementations.
                 uMethod.javaPsi.findSuperMethods().forEach { sup -> Ids.method(sup)?.let { out.edge(Kinds.OVERRIDES, methodId, it) } }
             }
@@ -96,10 +109,29 @@ class JvmSupport : LanguageSupport {
     private class CallCollector(
         private val record: (String, Int?) -> Unit,
         private val recordField: (String, Boolean, Int?) -> Unit,
+        private val recordUse: (String, Int?) -> Unit,
     ) : AbstractUastVisitor() {
+        /** A type written in the body: a local's type, a cast, instanceof / is, a class literal. */
+        override fun visitTypeReferenceExpression(node: UTypeReferenceExpression): Boolean {
+            classesIn(node.type).forEach { recordUse(it, node.sourcePsi?.textOffset) }
+            return false
+        }
+
+        override fun visitClassLiteralExpression(node: UClassLiteralExpression): Boolean {
+            node.type?.let(::classesIn)?.forEach { recordUse(it, node.sourcePsi?.textOffset) }
+            return false
+        }
+
+        override fun visitLocalVariable(node: ULocalVariable): Boolean {
+            classesIn(node.type).forEach { recordUse(it, node.sourcePsi?.textOffset) }
+            return false
+        }
+
         /** A name that resolves to a field of a project class: a read, or a write when it is assigned. */
         override fun visitSimpleNameReferenceExpression(node: USimpleNameReferenceExpression): Boolean {
             val resolved = node.resolve() ?: return false
+            // A class named in code (Foo.CONSTANT, Foo.staticMethod's qualifier, a Kotlin object).
+            if (resolved is PsiClass) { Ids.cls(resolved)?.let { recordUse(it, node.sourcePsi?.textOffset) }; return false }
             val field = (resolved as? PsiField) ?: (resolved.toUElement() as? UField)?.javaPsi as? PsiField ?: return false
             val id = Ids.field(field) ?: return false
             recordField(id, isAssigned(node), node.sourcePsi?.textOffset)
@@ -148,6 +180,20 @@ class JvmSupport : LanguageSupport {
             psi.isInterface || psi.isAnnotationType -> Kinds.INTERFACE
             psi.isEnum -> Kinds.ENUM
             else -> Kinds.CLASS
+        }
+
+        /** Project classes a type names, type arguments and array elements included: `List<Order>` names Order. */
+        fun classesIn(type: PsiType): List<String> {
+            val out = ArrayList<String>()
+            fun walk(t: PsiType) {
+                when (t) {
+                    is PsiArrayType -> walk(t.componentType)
+                    is PsiClassType -> { t.resolve()?.let(Ids::cls)?.let(out::add); t.parameters.forEach(::walk) }
+                    is PsiWildcardType -> t.bound?.let(::walk)
+                }
+            }
+            walk(type)
+            return out
         }
 
         fun offsetOf(d: UDeclaration): Int = (d.uastAnchor?.sourcePsi ?: d.sourcePsi)?.textOffset ?: 0

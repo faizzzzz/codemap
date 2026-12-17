@@ -71,8 +71,13 @@ class PythonSupport : LanguageSupport {
             val id = functionId(fn) ?: return
             out.node(GraphNode(id, Kinds.METHOD, fn.name ?: "?", ownerId, file.url, offsetOf(fn), language, decoratorsOf(fn.decoratorList)))
             out.decl(id, Kinds.METHOD, fn.textRange.startOffset, fn.textRange.endOffset)
-            fn.statementList.accept(CallCollector(resolve) { target, at -> out.edge(Kinds.CALLS, id, target, at) })
-            fn.parameterList.accept(CallCollector(resolve) { target, at -> out.edge(Kinds.CALLS, id, target, at) }) // default values
+            val ownClass = fn.containingClass?.let(::classId)
+            val calls = CallCollector(resolve, { target, at -> out.edge(Kinds.CALLS, id, target, at) }) { target, at ->
+                if (target != ownClass) out.edge(Kinds.USES, id, target, at)
+            }
+            fn.statementList.accept(calls)
+            fn.parameterList.accept(calls) // default values and annotations
+            fn.annotation?.accept(calls)
             // self.x in a method: a read, or a write when assigned.
             val owner = fn.containingClass?.let(::classId)
             if (owner != null) fn.statementList.accept(FieldCollector { name, write, at -> out.edge(if (write) Kinds.WRITES else Kinds.READS, id, "fld:${owner.removePrefix("cls:")}#$name", at) })
@@ -103,6 +108,9 @@ class PythonSupport : LanguageSupport {
                 if (name.startsWith("__") || !seen.add(name)) continue
                 out.node(GraphNode("fld:${id.removePrefix("cls:")}#$name", Kinds.FIELD, name, id, file.url, attr.textOffset, language))
             }
+            // The class body outside its methods: class attributes such as `introspection_class = OracleIntrospection`.
+            val body = CallCollector(resolve, { _, _ -> }) { target, at -> if (target != id) out.edge(Kinds.USES, id, target, at) }
+            for (statement in cls.statementList.statements) if (statement !is PyFunction && statement !is PyClass) statement.accept(body)
             cls.methods.forEach { visitFunction(it, id) }
             cls.nestedClasses.forEach(::visitClass)
         }
@@ -149,7 +157,12 @@ class PythonSupport : LanguageSupport {
      * Calls and references to functions inside a function body; nested functions and lambdas count
      * for it. Each is recorded with the offset of the called name, where a click on the line goes.
      */
-    private class CallCollector(private val resolve: PyResolveContext, private val record: (String, Int) -> Unit) : PyRecursiveElementVisitor() {
+    private class CallCollector(
+        private val resolve: PyResolveContext,
+        private val record: (String, Int) -> Unit,
+        /** A class named without being called: a type, an isinstance check, a class kept in a variable. */
+        private val recordUse: (String, Int) -> Unit,
+    ) : PyRecursiveElementVisitor() {
         override fun visitPyCallExpression(node: PyCallExpression) {
             ProgressManager.checkCanceled()
             val at = (node.callee as? PyReferenceExpression)?.nameElement?.psi?.textOffset ?: node.textOffset
@@ -169,8 +182,11 @@ class PythonSupport : LanguageSupport {
         override fun visitPyReferenceExpression(node: PyReferenceExpression) {
             // A function passed as a value (a callback): count it as a call, like a Java method reference.
             if (node.parent !is PyCallExpression || (node.parent as PyCallExpression).callee != node) {
-                (node.getReference(resolve).resolve() as? PyFunction)?.let(::functionId)
-                    ?.let { record(it, node.nameElement?.psi?.textOffset ?: node.textOffset) }
+                val at = node.nameElement?.psi?.textOffset ?: node.textOffset
+                when (val target = node.getReference(resolve).resolve()) {
+                    is PyFunction -> functionId(target)?.let { record(it, at) }
+                    is PyClass -> classId(target)?.let { recordUse(it, at) }
+                }
             }
             super.visitPyReferenceExpression(node)
         }

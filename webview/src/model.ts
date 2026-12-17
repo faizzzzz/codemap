@@ -6,7 +6,8 @@ export type NodeKind = 'package' | 'class' | 'interface' | 'enum' | 'method' | '
  * `overrides` points from an implementing method to the method it overrides;
  * `reads` and `writes` from a method to a field it uses.
  */
-export type EdgeKind = 'calls' | 'extends' | 'implements' | 'overrides' | 'reads' | 'writes';
+/** `uses`: code that names a class without calling it (a type, an isinstance check, a class kept in a variable). */
+export type EdgeKind = 'calls' | 'extends' | 'implements' | 'overrides' | 'reads' | 'writes' | 'uses';
 /** Set by git-aware hosts (Milestones 3–4); absent means unchanged. */
 export type DiffStatus = 'added' | 'modified' | 'removed';
 

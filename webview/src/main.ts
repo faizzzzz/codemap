@@ -32,7 +32,7 @@ let prs: { list: PullRequest[] | null; error?: string; checkingOut?: number } = 
 let noticeTimer = 0;
 /** The paused debugger's call stack, or null while the program runs (or no debugger is attached). */
 let debugStack: DebugStack | null = null;
-const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [], pinned: new Set(), showFields: false, textScale: 1 };
+const state: ViewState = { level: 'classes', scope: new Set(), review: false, depth: 2, showMethods: true, stack: [], pinned: new Set(), showFields: false, showUses: false, textScale: 1 };
 
 const cy: Core = cytoscape({
   container: $('graph'),
@@ -195,6 +195,11 @@ const FLOW_DEPTH = 3;
 
 function setGraph(g: CodeGraph) {
   index = new GraphIndex(g);
+  // Uses lines come from the IntelliJ extractors; VS Code's language servers don't give them.
+  const hasUses = g.edges.some((e) => e.kind === 'uses');
+  $<HTMLInputElement>('show-uses').disabled = !hasUses;
+  $('show-uses-label').title = hasUses ? 'Draw lines to classes the code names without calling them: types, isinstance checks, classes kept in variables or attributes'
+    : 'Not available here: this IDE does not report which classes the code names';
   generatedAt = g.generatedAt;
   // Open straight into review when the first graph already carries changes, and follow the
   // Compare setting when it changes; live edits afterwards leave the user's choice alone.
@@ -666,6 +671,21 @@ function renderInspector() {
       ['extends', rel('extends', true)], ['implements', rel('implements', true)],
       ['extended by', rel('extends', false)], ['implemented by', rel('implements', false)],
     ];
+    // Uses, by class: what this class's code names, and which classes name it (whether or not Show › Uses is on).
+    const ownedBy = (id: string) => ix.classOf(id);
+    const usesOut = new Set<string>();
+    const usedBy = new Set<string>();
+    for (const e of ix.graph.edges) {
+      if (e.kind !== 'uses') continue;
+      const s = ownedBy(e.source);
+      if (s === n.id && e.target !== n.id) usesOut.add(e.target);
+      else if (e.target === n.id && s && s !== n.id) usedBy.add(s);
+    }
+    const capped = (ids: Set<string>) => {
+      const list = [...ids].sort((a, b) => (ix.nodes.get(a)?.name ?? '').localeCompare(ix.nodes.get(b)?.name ?? ''));
+      return list.slice(0, 12).map((id) => ref(id)).concat(list.length > 12 ? [`<span class="none">+${list.length - 12} more</span>`] : []);
+    };
+    lines.push(['uses', capped(usesOut)], ['used by', capped(usedBy)]);
     for (const [label, refs] of lines) if (refs.length) html += `<div class="rel"><span class="lbl">${label}</span>${refs.join('')}</div>`;
     const methods = (ix.children.get(n.id) ?? []).filter((c) => c.kind === 'method');
     html += `<div class="sec">Methods (${methods.length})
@@ -859,6 +879,11 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
 $('review').addEventListener('change', (e) => { state.review = (e.target as HTMLInputElement).checked; render(); });
 $('show-methods').addEventListener('change', (e) => { state.showMethods = (e.target as HTMLInputElement).checked; render(); });
 $('show-fields').addEventListener('change', (e) => { state.showFields = (e.target as HTMLInputElement).checked; render(); });
+$('show-uses').addEventListener('change', (e) => {
+  state.showUses = (e.target as HTMLInputElement).checked;
+  $('legend-uses').hidden = $('legend-uses-text').hidden = !state.showUses;
+  render(true);
+});
 $('compare').addEventListener('change', (e) => {
   host.send({ type: 'compare', mode: (e.target as HTMLSelectElement).value as CompareMode });
   $('status').textContent = 'Comparing…';

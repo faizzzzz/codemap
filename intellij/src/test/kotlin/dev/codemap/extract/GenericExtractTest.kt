@@ -24,6 +24,15 @@ class GenericExtractTest : ExtractTestBase() {
                 }
             }
         """,
+        "shop/Audit.groovy" to """
+            package shop
+
+            class Audit {
+                boolean check(Object o) {
+                    return o instanceof Calculator
+                }
+            }
+        """,
         "shop/Orders.groovy" to """
             package shop
 
@@ -69,6 +78,13 @@ class GenericExtractTest : ExtractTestBase() {
     }
 
     /** The general extractor on a language the dedicated one also reads: same classes, methods and calls. */
+    fun testGroovyUses() {
+        val g = map(*groovy)
+        assertContainsAll(g.edges(Kinds.USES), "Audit#check -> Calculator")
+        // Calls stay calls.
+        assertContainsAll(g.edges(Kinds.CALLS), "Orders#place -> Calculator#total")
+    }
+
     fun testAgreesWithTheJavaExtractor() {
         myFixture.addFileToProject("shop/Calc.java", """
             package shop;
