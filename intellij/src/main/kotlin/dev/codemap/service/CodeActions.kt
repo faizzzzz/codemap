@@ -7,11 +7,9 @@ import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.util.DiffUserDataKeys
 import com.intellij.diff.util.Side
 import com.intellij.openapi.fileTypes.FileTypeManager
-import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteAction
-import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.editor.Document
@@ -27,12 +25,10 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNameIdentifierOwner
-import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.refactoring.RefactoringFactory
-import com.intellij.refactoring.move.MoveHandler
 import com.intellij.refactoring.safeDelete.SafeDeleteHandler
 import com.intellij.xdebugger.XDebuggerManager
 import com.intellij.xdebugger.XDebuggerUtil
@@ -107,47 +103,16 @@ class CodeActions(private val project: Project) {
     // ------------------------------------------------------------ refactoring
 
     /** Runs a refactoring through the IDE's own dialogs and processors. Call on the EDT. */
-    fun refactor(action: String, id: String, name: String?, targetId: String?): String? {
+    fun refactor(action: String, id: String, name: String?): String? {
         val element = element(id) ?: return "Cannot find that code any more."
         when (action) {
             "rename" -> {
                 if (name.isNullOrBlank()) return null
                 RefactoringFactory.getInstance(project).createRename(element, name, false, false).run()
             }
-            "move" -> {
-                val target = targetId?.let(::element) ?: return "Cannot find the target class any more."
-                // The IDE moves a static method to any class, but an instance method only to a class it holds
-                // a reference to (a parameter or a field); Python has no move between classes at all.
-                if (!MoveHandler.canMove(arrayOf(element), target)) {
-                    val what = node(id)?.name ?: "it"
-                    val where = node(targetId)?.name ?: "that class"
-                    val why = if (element.language.id == "Python") "moving methods between classes is not supported for Python."
-                    else "an instance method can only move to a class it holds a reference to (a parameter or a field)."
-                    return "IntelliJ cannot move $what() to $where: $why"
-                }
-                MoveHandler.doMove(project, arrayOf(element), target, SimpleDataContext.getProjectContext(project), null)
-            }
             "safeDelete" -> SafeDeleteHandler.invoke(project, arrayOf(element), true)
-            "addMethod" -> return addMethod(element, name ?: return null)
             else -> return "Unknown refactoring: $action"
         }
-        return null
-    }
-
-    private fun addMethod(cls: PsiElement, name: String): String? {
-        val file = cls.containingFile ?: return "Cannot find the class's file."
-        val language = file.virtualFile?.let(LanguageSupport::forFile) ?: return "This language cannot add methods yet."
-        val (offset, text) = language.newMethod(cls, name) ?: return "Cannot add a method to this kind of class."
-        val doc = PsiDocumentManager.getInstance(project).getDocument(file) ?: return "Cannot edit ${file.name}."
-        var caret = offset
-        WriteCommandAction.runWriteCommandAction(project, "Add Method $name", null, {
-            doc.insertString(offset, text)
-            PsiDocumentManager.getInstance(project).commitDocument(doc)
-            CodeStyleManager.getInstance(project).reformatText(file, offset, offset + text.length)
-            PsiDocumentManager.getInstance(project).commitDocument(doc)
-            caret = doc.text.indexOf(name, offset).takeIf { it >= 0 } ?: offset
-        }, file)
-        OpenFileDescriptor(project, file.virtualFile, caret).navigate(true)
         return null
     }
 

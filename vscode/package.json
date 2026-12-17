@@ -70,6 +70,7 @@
     "build:webview": "npm --prefix ../webview run build -- --outDir ../vscode/media --emptyOutDir",
     "compile": "tsc -p .",
     "build": "npm run build:webview && npm run compile",
+    "test": "tsc -p . && node --test \"out/vscode/src/test/*.test.js\"",
     "watch": "tsc -p . --watch"
   },
   "devDependencies": {

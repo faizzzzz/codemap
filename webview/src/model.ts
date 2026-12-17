@@ -135,8 +135,8 @@ export interface TestRef {
 
 /** What a host can do beyond showing the map; the UI offers only these. */
 export interface Capabilities {
-  /** Refactorings the IDE runs on a box: rename, move (drop a method on a class), safe delete, add method. */
-  refactor?: Array<'rename' | 'move' | 'safeDelete' | 'addMethod'>;
+  /** Refactorings the IDE runs on a box, for any language it supports: rename and safe delete. */
+  refactor?: Array<'rename' | 'safeDelete'>;
   breakpoints?: boolean;
   /** Step and resume buttons for the paused debugger. */
   debugControls?: boolean;
@@ -183,8 +183,8 @@ export type UiMessage =
   | { type: 'store'; key: string; value: string | null }
   /** Opens the IDE's diff viewer: the box's file at the base revision against now, at the box. */
   | { type: 'diff'; nodeId: string }
-  /** Runs an IDE refactoring: [name] for rename and add method, [targetId] (a class) for move. */
-  | { type: 'refactor'; action: 'rename' | 'move' | 'safeDelete' | 'addMethod'; nodeId: string; name?: string; targetId?: string }
+  /** Runs an IDE refactoring; [name] is the new name for rename. */
+  | { type: 'refactor'; action: 'rename' | 'safeDelete'; nodeId: string; name?: string }
   | { type: 'breakpoint'; nodeId: string }
   | { type: 'debug'; action: 'resume' | 'stepOver' | 'stepInto' | 'stepOut' }
   /** Posts a review comment on the pull request, on the first line of the box's code. */

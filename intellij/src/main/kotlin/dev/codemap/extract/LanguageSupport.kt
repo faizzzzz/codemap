@@ -38,12 +38,6 @@ interface LanguageSupport {
     /** A test file, searched for the tests that reach changed code. */
     fun isTest(file: VirtualFile, index: ProjectFileIndex): Boolean = index.isInTestSourceContent(file)
 
-    /**
-     * Where to insert a new, empty method called [name] into [cls] (a class element), and its text.
-     * Null when the language cannot add one there.
-     */
-    fun newMethod(cls: PsiElement, name: String): Pair<Int, String>? = null
-
     companion object {
         val EP: ExtensionPointName<LanguageSupport> = ExtensionPointName.create("dev.codemap.language")
 
@@ -86,4 +80,30 @@ class FileGraphBuilder(private val fileUrl: String) {
         edges.merge(key, 1, Int::plus)
         if (offset != null) sites.getOrPut(key) { ArrayList() }.add(CallSite(fileUrl, offset))
     }
+}
+
+/**
+ * The deepest folder of [path] that still exists, and the rest of the path below it. [path] is a local
+ * path, or a URL for other file systems (the tests' in-memory one). Finds where a file deleted since
+ * the base revision used to sit in the project.
+ */
+fun nearestExisting(path: String): Pair<VirtualFile, String>? {
+    var dir = path.substringBeforeLast('/', "")
+    var tail = path.substringAfterLast('/')
+    while (dir.isNotEmpty() && !dir.endsWith(":/") && !dir.endsWith("://")) {
+        val vf = if ("://" in dir) com.intellij.openapi.vfs.VirtualFileManager.getInstance().findFileByUrl(dir)
+        else com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath(dir)
+        if (vf != null && vf.isDirectory) return vf to tail
+        tail = dir.substringAfterLast('/') + "/" + tail
+        dir = dir.substringBeforeLast('/', "")
+    }
+    return null
+}
+
+/** [path]'s location below [root] (from [rootOf] for the nearest existing folder), with forward slashes. */
+fun relativePath(path: String, rootOf: (VirtualFile) -> VirtualFile?): String? {
+    val (dir, tail) = nearestExisting(path) ?: return null
+    val root = rootOf(dir) ?: return null
+    val head = com.intellij.openapi.vfs.VfsUtilCore.getRelativePath(dir, root, '/') ?: return null
+    return if (head.isEmpty()) tail else "$head/$tail"
 }

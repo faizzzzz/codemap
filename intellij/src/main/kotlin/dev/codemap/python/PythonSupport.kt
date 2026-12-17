@@ -24,6 +24,7 @@ import com.jetbrains.python.psi.resolve.PyResolveContext
 import com.jetbrains.python.psi.types.TypeEvalContext
 import dev.codemap.extract.FileGraphBuilder
 import dev.codemap.extract.LanguageSupport
+import dev.codemap.extract.relativePath
 import dev.codemap.git.BaseDecl
 import dev.codemap.git.LineIndex
 import dev.codemap.model.GraphNode
@@ -54,13 +55,6 @@ class PythonSupport : LanguageSupport {
         index.isInContent(file) && !index.isExcluded(file) && !index.isInLibrary(file) &&
             (index.isInTestSourceContent(file) || isTestPath("/" + file.path))
 
-    override fun newMethod(cls: PsiElement, name: String): Pair<Int, String>? {
-        if (cls !is PyClass) return null
-        val doc = cls.containingFile?.viewProvider?.document ?: return null
-        val line = doc.getLineNumber(cls.textOffset)
-        val indent = " ".repeat(cls.textOffset - doc.getLineStartOffset(line) + 4)
-        return cls.textRange.endOffset to "\n\n${indent}def $name(self):\n$indent    pass"
-    }
 
     override fun extract(file: VirtualFile, psiFile: PsiFile, out: FileGraphBuilder) {
         val pyFile = psiFile as? PyFile ?: return
@@ -236,17 +230,7 @@ class PythonSupport : LanguageSupport {
         /** [moduleName] for a path that may no longer exist: the nearest existing folder decides the root. */
         fun moduleNameForPath(project: Project, path: String): String? {
             val index = ProjectFileIndex.getInstance(project)
-            var dir = path.substringBeforeLast('/', "")
-            while (dir.isNotEmpty()) {
-                val vf = LocalFileSystem.getInstance().findFileByPath(dir)
-                if (vf != null) {
-                    val root = index.getSourceRootForFile(vf) ?: index.getContentRootForFile(vf) ?: return null
-                    val rel = path.removePrefix(root.path).removePrefix("/")
-                    return if (rel == path) null else toModule(rel)
-                }
-                dir = dir.substringBeforeLast('/', "")
-            }
-            return null
+            return relativePath(path) { index.getSourceRootForFile(it) ?: index.getContentRootForFile(it) }?.let(::toModule)
         }
 
         private fun toModule(relPath: String): String {

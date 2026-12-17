@@ -1,3 +1,5 @@
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.1.20"
@@ -26,9 +28,18 @@ dependencies {
         // Python PSI, an optional dependency: CodeMap maps Python code when the Python plugin is installed.
         // Its only 2025.1 build on the Marketplace needs 2025.1.7 (251.29188) or later.
         plugin("PythonCore", "251.29188.72")
+        // For the tests only: Kotlin (read through UAST) and Groovy, which exercises the general extractor.
+        bundledPlugin("org.jetbrains.kotlin")
+        bundledPlugin("org.intellij.groovy")
+        // Plugins the Python plugin requires: the full IDE loads them anyway, the test IDE only when asked.
+        bundledPlugin("com.intellij.modules.json")
+        bundledPlugin("org.toml.lang")
+        testFramework(TestFrameworkType.Platform)
     }
     // The platform ships Gson (lib/util-8.jar); compile against it instead of bundling a second copy.
     compileOnly("com.google.code.gson:gson:2.11.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.opentest4j:opentest4j:1.3.0")
 }
 
 intellijPlatform {
@@ -43,6 +54,11 @@ intellijPlatform {
 // The sandbox hot-reloads a plugin whose jar changed since the last run. CodeMap is not
 // unload-safe yet, so that reload leaves it half-loaded and the tool window blank.
 // Restart the sandbox after rebuilding instead.
+tasks.test {
+    // Kotlin's K2 mode, as in the IDE.
+    systemProperty("idea.kotlin.plugin.use.k2", "true")
+}
+
 tasks.runIde {
     autoReload = false
     // Each map is also written here as JSON, for checking the extractors without reading the screen.

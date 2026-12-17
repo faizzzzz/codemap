@@ -23,6 +23,8 @@
 
     <extensions defaultExtensionNs="dev.codemap">
         <language implementation="dev.codemap.extract.JvmSupport"/>
+        <!-- Every other language the IDE understands; after the dedicated ones, which read more (inheritance, fields). -->
+        <language implementation="dev.codemap.extract.GenericSupport" order="last"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">

@@ -295,5 +295,3 @@ main { flex: 1; position: relative; min-width: 0; }
   padding: 6px 12px; border-radius: 6px; border: 1px solid #f0b429; background: color-mix(in srgb, var(--bg) 88%, #f0b429);
   box-shadow: 0 4px 14px rgb(0 0 0 / 30%);
 }
-.menu.pick .list { display: flex; flex-direction: column; max-height: 300px; overflow: auto; }
-.menu.pick .none { color: var(--muted); margin: 4px; }

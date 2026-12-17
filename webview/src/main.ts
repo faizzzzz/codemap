@@ -5,7 +5,7 @@ import { connect } from './bridge';
 import { buildView, drawLevel, GraphIndex, LAYOUT_LIMIT, type Level, type ViewState } from './views';
 import { palette, stylesheet, type EdgeMode } from './style';
 import { flowLayout, unroute } from './layout';
-import { askText, closeMenu, pickFrom, showMenu, type MenuEntry } from './menu';
+import { askText, closeMenu, showMenu, type MenuEntry } from './menu';
 import { findSymbols, type Match } from './goto';
 import type { CallSite, Capabilities, CodeGraph, Comparison, CompareMode, DebugStack, GraphNode, HostMessage, PullRequest, ReviewComment, TestRef, Theme } from './model';
 
@@ -1058,8 +1058,8 @@ function nodeMenu(id: string, x: number, y: number): MenuEntry[] {
   const isMethod = n.kind === 'method';
   const isClass = CLASS_KINDS.has(n.kind);
   const inCode = !!n.fileUrl; // a removed method has no code left to act on
-  const can = (a: 'rename' | 'move' | 'safeDelete' | 'addMethod') => !!caps.refactor?.includes(a) && inCode;
-  const refactor = (action: 'rename' | 'move' | 'safeDelete' | 'addMethod', name?: string) => host.send({ type: 'refactor', action, nodeId: id, name });
+  const can = (a: 'rename' | 'safeDelete') => !!caps.refactor?.includes(a) && inCode;
+  const refactor = (action: 'rename' | 'safeDelete', name?: string) => host.send({ type: 'refactor', action, nodeId: id, name });
   const entries: MenuEntry[] = [
     { label: 'Open code', hint: 'Enter', disabled: !inCode, run: () => navigate(n) },
     ...(caps.diff && n.diff && comparison?.mode !== 'off' ? [{ label: 'Show diff', run: () => showDiff(id) } as MenuEntry] : []),
@@ -1079,28 +1079,6 @@ function nodeMenu(id: string, x: number, y: number): MenuEntry[] {
         run: async () => {
           const name = await askText(x, y, `Rename ${n.name} to`, n.name);
           if (name && name !== n.name) refactor('rename', name);
-        },
-      });
-    }
-    if (isMethod && can('move')) {
-      entries.push({
-        label: 'Move to class…',
-        run: async () => {
-          // Classes in the same package first: the usual place a method moves to.
-          const pkg = index!.packageOf(id);
-          const classes = index!.graph.nodes.filter((c) => CLASS_KINDS.has(c.kind) && c.id !== n.parent && c.fileUrl)
-            .sort((a, b) => Number(b.parent === pkg) - Number(a.parent === pkg) || a.name.localeCompare(b.name));
-          const target = await pickFrom(x, y, `Move ${n.name}() to`, classes, (c) => c.name, (c) => index!.nodes.get(c.parent ?? '')?.name ?? '');
-          if (target) host.send({ type: 'refactor', action: 'move', nodeId: id, targetId: target.id });
-        },
-      });
-    }
-    if (isClass && can('addMethod')) {
-      entries.push({
-        label: 'Add method…',
-        run: async () => {
-          const name = await askText(x, y, `New method in ${n.name}`);
-          if (name) refactor('addMethod', name);
         },
       });
     }

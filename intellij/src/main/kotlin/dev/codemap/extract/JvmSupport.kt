@@ -88,19 +88,6 @@ class JvmSupport : LanguageSupport {
     override fun baseDeclarations(project: Project, path: String, text: String): List<BaseDecl> =
         BaseDeclarations.parse(project, path.substringAfterLast('/'), text)
 
-    override fun newMethod(cls: PsiElement, name: String): Pair<Int, String>? {
-        // Java: before the closing brace. Kotlin (read by class name, no compile-time dependency): the same,
-        // or a new body for a class declared without one.
-        if (cls is PsiClass) {
-            val rBrace = cls.rBrace ?: return null
-            return rBrace.textOffset to "\npublic void $name() {\n}\n"
-        }
-        if (cls.javaClass.simpleName == "KtClass" || cls.javaClass.simpleName == "KtObjectDeclaration") {
-            val end = cls.textRange.endOffset
-            return if (cls.text.trimEnd().endsWith("}")) (end - 1) to "\nfun $name() {\n}\n" else end to " {\nfun $name() {\n}\n}"
-        }
-        return null
-    }
 
     /**
      * Records every call and method reference inside a method body, lambdas included, with the

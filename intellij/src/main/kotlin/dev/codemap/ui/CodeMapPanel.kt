@@ -204,7 +204,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 val action = msg.str("action") ?: return
                 val id = msg.str("nodeId") ?: return
                 ApplicationManager.getApplication().invokeLater {
-                    val error = runCatching { actions.refactor(action, id, msg.str("name"), msg.str("targetId")) }
+                    val error = runCatching { actions.refactor(action, id, msg.str("name")) }
                         .getOrElse { e -> thisLogger().warn("CodeMap refactoring failed", e); e.message ?: "Refactoring failed" }
                     if (error != null) post(mapOf("type" to "notice", "text" to error, "error" to true))
                 }
@@ -328,7 +328,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
 
         /** What the page may offer: everything the IDE side implements. */
         val CAPABILITIES = mapOf(
-            "type" to "capabilities", "refactor" to listOf("rename", "move", "safeDelete", "addMethod"),
+            "type" to "capabilities", "refactor" to listOf("rename", "safeDelete"),
             "breakpoints" to true, "debugControls" to true, "comments" to true, "tests" to true, "diff" to true,
         )
 

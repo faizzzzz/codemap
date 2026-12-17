@@ -8,7 +8,7 @@ An IntelliJ plugin and a VS Code extension share one graph UI.
 
 ```
  IntelliJ plugin (Kotlin)                      VS Code extension (TypeScript)
- PSI/UAST extractor ─┐                         ┌─ symbol, call and type hierarchy providers
+  PSI extractors    ─┐                         ┌─ symbol, call and type hierarchy providers
  live PSI listener   ├─ CodeGraph JSON ──┐ ┌───┤  git CLI (Myers line diff)
   git / gh CLI      ─┘                   │ │   └─ (debug API, later)
                                          ▼ ▼
@@ -38,6 +38,7 @@ An IntelliJ plugin and a VS Code extension share one graph UI.
 - **Debugger overlay:** when a debug session pauses, the paused thread's call stack is drawn on the map: every method on it is shown (even outside the current view), outlined in pink and joined caller → callee, with the selected frame strongest. Calls the map does not draw, such as through a lambda or library code, get a dashed link. The **Call stack** panel lists the frames, folding library frames; double-click one to open it at the paused line. It updates as you step and clears when the program resumes.
 - **VS Code:** **CodeMap: Open Map** opens the same map in an editor tab beside the code. It is built from VS Code's own language features (document symbols, call hierarchy, type hierarchy), so it works for any language whose extension provides them: TypeScript and JavaScript out of the box, Java with the Java extension pack. It updates as you type, follows the caret, opens code on double-click, follows the VS Code theme, and supports **Uncommitted** and **Branch** comparison. Pull requests, the debugger overlay, tests to run, review comments, fields and refactorings other than rename are IntelliJ-only so far. It needs a trusted folder.
 - **Flowchart layout:** lines run at right angles in their own lanes, around boxes rather than through them. Click a line to open the code where the call is made; click again for the line's next call. The footer explains each line style.
+- **Every language the IDE understands:** besides the dedicated Java/Kotlin and Python extractors, a general one maps any other language from what every IntelliJ language plugin provides: the Structure view (classes and functions), Find Usages (what each declaration is) and reference resolution (calls). So JavaScript, TypeScript, Go, PHP, Ruby, Rust, C/C++ and others are mapped in the IntelliJ IDEs that support them (WebStorm, GoLand, PhpStorm, RubyMine, RustRover, CLion, IntelliJ IDEA Ultimate). It maps packages (folders), classes, functions and calls; inheritance and fields need a dedicated extractor. Markup and data files, build scripts, tests and vendored folders (`node_modules`, `vendor`...) are left out.
 - **Python:** with JetBrains' Python plugin installed (free, for IntelliJ IDEA Community or Ultimate), Python code is mapped too: packages from folders, classes (an `ABC` or `Protocol` subclass is an interface), a file's functions in a box named after it, calls through `self.x.method()`, and Git comparison. Tests (`tests/`, `test_*.py`) and virtualenvs are left out.
 
 ### Working from the map
@@ -45,7 +46,7 @@ An IntelliJ plugin and a VS Code extension share one graph UI.
 - **Code in the editor:** clicking a method or class shows its code in the editor without taking focus from the map (**Show ▾ › Open code on click**). A changed box offers **Show diff**, in the inspector and its right-click menu, which opens the IDE's diff viewer at that box against the base revision.
 - **Reading changes on the map:** changed boxes are tinted inside as well as outlined (green added, orange modified, red removed), so the change still shows when selected; selection is a blue glow. In review, a blue outline means the box **calls a change** (it may behave differently now) and purple means it is **called by a change** (unchanged, but the changed code depends on it).
 - **Right-click a box:** open its code; **Show callers** / **Show callees** add the next level to the map; **Show what it runs** lights everything it calls, three calls deep; **Trace paths with…** then a click on another box lights the call paths between the two in gold, whichever way they run (down or up the stack). A banner says what is lit; Esc or a click on the background clears it.
-- **Refactor from the map** (IntelliJ): **Rename…**, **Safe delete…**, **Add method…** and **Move to class…** (pick the class from a list) run the IDE's own refactorings, so every caller is updated. When the IDE cannot do one, it says why: Python methods cannot move between classes, and a Java instance method only moves to a class it holds a reference to. In VS Code, Rename uses the language's rename provider.
+- **Refactor from the map:** **Rename…** and **Safe delete…** run the IDE's own refactorings, so every reference is updated, in any language the IDE can refactor. In VS Code, Rename uses the language's rename provider.
 - **Unused code:** a method nothing calls (and that is not an entry point or an override) gets a dotted grey border, and the inspector says so.
 - **Breakpoints and the debugger:** right-click a method to add or remove a breakpoint, shown as a red dot on its box. While paused, the **Call stack** panel has Resume and Step buttons, and the paused frame's variables show beside its box.
 - **Review:** the Changes panel lists changes riskiest first (most code depends on them). **Find tests for these changes** (IntelliJ) lists the tests that reach them, directly or through their callers, and the changes no test reaches. In a pull request review, GitHub review comments show on the boxes they are about (💬), and **Comment on the pull request…** posts a new one (on the line when GitHub allows it, otherwise on the file).
@@ -78,6 +79,18 @@ cd vscode; npm install; npm run build
 
 Then open the `vscode` folder in VS Code and press F5, or run `code --extensionDevelopmentPath=<path to vscode> <project>`. Run **CodeMap: Open Map** from the Command Palette.
 
+**Tests** (no IDE needed): each extractor maps a small sample project and checks its packages, classes, methods, calls, call sites, inheritance, fields and base revisions. Java, Kotlin and Python have their own; the general extractor is tested on Groovy and against the Java extractor's answers.
+
+```powershell
+cd intellij; .\gradlew.bat test
+```
+
+```powershell
+cd vscode; npm test
+```
+
+A new language with a dedicated extractor gets a test like `intellij/src/test/kotlin/dev/codemap/extract/PythonExtractTest.kt`.
+
 ## Roadmap
 
 1. ✅ Static map, three levels, review UI, live updates, follow caret.
@@ -85,5 +98,5 @@ Then open the `vscode` folder in VS Code and press F5, or run `code --extensionD
 3. ✅ **Pull requests:** list open PRs, check one out and review it against its target branch. Next: review a PR without checking it out.
 4. ✅ **Debugger overlay:** the paused call stack drawn on the map, updating as you step. Next: other threads; the debugger overlay in VS Code.
 5. ✅ **VS Code extension** on the same `webview/`, from VS Code language features. Next: pull requests and the debugger overlay in VS Code; publish to the Marketplace.
-6. ✅ **More languages:** Python, through the Python plugin. Next: TypeScript and JavaScript in IntelliJ (needs IntelliJ IDEA Ultimate or WebStorm); Go.
-7. ✅ **Working from the map:** code in the editor and the IDE diff viewer from a box, refactoring, breakpoints and stepping, tests to run, review comments, fields, entry-point flows, go to symbol, saved views. Next: layer rules checked by an AI model against the intended architecture; profiler hotspots; inserting a call by drawing a line.
+6. ✅ **More languages:** Python through the Python plugin, and every other language the IDE understands through the general extractor, with automated tests. Next: dedicated extractors (inheritance, fields) for TypeScript and Go.
+7. ✅ **Working from the map:** code in the editor and the IDE diff viewer from a box, rename and safe delete, breakpoints and stepping, tests to run, review comments, fields, entry-point flows, go to symbol, saved views. Next: layer rules checked by an AI model against the intended architecture; profiler hotspots; inserting a call by drawing a line.
