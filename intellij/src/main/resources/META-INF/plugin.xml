@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.codemap</id>
     <name>CodeMap</name>
-    <vendor>CodeMap</vendor>
+    <vendor url="https://github.com/faizzzzz/codemap">Muhammad Siddiqui</vendor>
     <description><![CDATA[
     <p>A live architecture map of your code, built for <b>reviewing changes</b>.</p>
     <p>See packages, classes and the calls between methods instead of lines of code. Changes on your branch,
