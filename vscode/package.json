@@ -7,11 +7,11 @@
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/faizzzzz/codemap.git"
+    "url": "https://github.com/faizzzzz/reviewmap.git"
   },
-  "homepage": "https://github.com/faizzzzz/codemap#readme",
+  "homepage": "https://github.com/faizzzzz/reviewmap#readme",
   "bugs": {
-    "url": "https://github.com/faizzzzz/codemap/issues"
+    "url": "https://github.com/faizzzzz/reviewmap/issues"
   },
   "galleryBanner": {
     "color": "#1E1F22",

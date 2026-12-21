@@ -8,7 +8,7 @@ An IntelliJ plugin and a VS Code extension share one graph UI. MIT licensed.
 
 ## Install
 
-**JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, GoLand and the rest, 2025.1 or later): **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick `codemap-intellij-<version>.zip` from a [release](https://github.com/faizzzzz/codemap/releases). Then open **View › Tool Windows › ReviewMap**. Java, Kotlin and Python are mapped in depth; other languages through the IDE's own structure view and references.
+**JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, GoLand and the rest, 2025.1 or later): **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick `codemap-intellij-<version>.zip` from a [release](https://github.com/faizzzzz/reviewmap/releases). Then open **View › Tool Windows › ReviewMap**. Java, Kotlin and Python are mapped in depth; other languages through the IDE's own structure view and references.
 
 **VS Code** (1.90 or later): **Extensions › ⋯ › Install from VSIX…** and pick `codemap.vsix` from a release. Then run **ReviewMap: Open Map** from the Command Palette.
 
