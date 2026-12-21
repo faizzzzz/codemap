@@ -282,7 +282,7 @@ class CodeActions(private val project: Project) {
         if (onLine.ok) return null
         val onFile = Cli.run(root, GH_TIMEOUT_MS, "gh", "api", "-X", "POST", endpoint, "-f", "body=**`$name`**: $body", "-f", "commit_id=$head",
             "-f", "path=$path", "-f", "subject_type=file") ?: return "Install the GitHub CLI (gh) to comment"
-        if (!onFile.ok) thisLogger().info("CodeMap comment on $path:$line failed: ${onLine.message}; on the file: ${onFile.message}")
+        if (!onFile.ok) thisLogger().info("ReviewMap comment on $path:$line failed: ${onLine.message}; on the file: ${onFile.message}")
         return if (onFile.ok) null else "GitHub refused the comment: ${onFile.message}"
     }
 

@@ -1,6 +1,6 @@
 <idea-plugin>
     <id>dev.codemap</id>
-    <name>CodeMap</name>
+    <name>ReviewMap</name>
     <vendor url="https://github.com/faizzzzz/codemap">Muhammad Siddiqui</vendor>
     <description><![CDATA[
     <p>A live architecture map of your code, built for <b>reviewing changes</b>.</p>
@@ -13,7 +13,7 @@
       <li><b>Work from the map:</b> rename and safe delete, breakpoints, find the tests that reach a change.</li>
       <li><b>Every language the IDE understands:</b> Java, Kotlin and Python in depth; JavaScript, TypeScript, Go, PHP, Ruby, Rust and more through the IDE's own structure and references.</li>
     </ul>
-    <p>Open it from <b>View › Tool Windows › CodeMap</b>.</p>
+    <p>Open it from <b>View › Tool Windows › ReviewMap</b>.</p>
     ]]></description>
     <change-notes><![CDATA[
     <p>0.1.0: first release.</p>
@@ -36,7 +36,7 @@
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow id="CodeMap"
+        <toolWindow id="ReviewMap"
                     anchor="right"
                     icon="/icons/codemap.svg"
                     factoryClass="dev.codemap.ui.CodeMapToolWindowFactory"/>

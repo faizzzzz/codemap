@@ -1,4 +1,4 @@
-# CodeMap
+# ReviewMap
 
 A live architecture map of your code, built for **reviewing changes** rather than reading lines.
 Instead of a text diff, a change shows up as nodes on the map, nested in their packages and classes,
@@ -8,11 +8,11 @@ An IntelliJ plugin and a VS Code extension share one graph UI. MIT licensed.
 
 ## Install
 
-**JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, GoLand and the rest, 2025.1 or later): **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick `codemap-<version>.zip` from a [release](https://github.com/faizzzzz/codemap/releases). Then open **View › Tool Windows › CodeMap**. Java, Kotlin and Python are mapped in depth; other languages through the IDE's own structure view and references.
+**JetBrains IDEs** (IntelliJ IDEA, PyCharm, WebStorm, GoLand and the rest, 2025.1 or later): **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick `codemap-intellij-<version>.zip` from a [release](https://github.com/faizzzzz/codemap/releases). Then open **View › Tool Windows › ReviewMap**. Java, Kotlin and Python are mapped in depth; other languages through the IDE's own structure view and references.
 
-**VS Code** (1.90 or later): **Extensions › ⋯ › Install from VSIX…** and pick `codemap.vsix` from a release. Then run **CodeMap: Open Map** from the Command Palette.
+**VS Code** (1.90 or later): **Extensions › ⋯ › Install from VSIX…** and pick `codemap.vsix` from a release. Then run **ReviewMap: Open Map** from the Command Palette.
 
-Once they are on the marketplaces, search for CodeMap there instead.
+Once they are on the marketplaces, search for ReviewMap there instead.
 
 ### First steps
 
@@ -51,7 +51,7 @@ Once they are on the marketplaces, search for CodeMap there instead.
 - **Git comparison:** the **Compare** setting marks what changed against the merge-base with the default branch (**Branch**) or against HEAD (**Uncommitted**), unsaved edits included. Changed lines are mapped onto methods and classes (added / modified), and deleted methods appear as removed "ghost" boxes. Calls removed from modified code are not detected yet.
 - **Pull requests:** **Compare → Pull request** reviews the checked-out branch's GitHub PR against the merge-base with its target branch, with the PR's title linked in the status bar. **PRs** lists open pull requests; **Review** checks one out (`gh pr checkout`) and puts it on the map. It refuses while tracked files have uncommitted changes. Needs the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`).
 - **Debugger overlay:** when a debug session pauses, the paused thread's call stack is drawn on the map: every method on it is shown (even outside the current view), outlined in pink and joined caller → callee, with the selected frame strongest. Calls the map does not draw, such as through a lambda or library code, get a dashed link. The **Call stack** panel lists the frames, folding library frames; double-click one to open it at the paused line. It updates as you step and clears when the program resumes.
-- **VS Code:** **CodeMap: Open Map** opens the same map in an editor tab beside the code. It is built from VS Code's own language features (document symbols, call hierarchy, type hierarchy), so it works for any language whose extension provides them: TypeScript and JavaScript out of the box, Java with the Java extension pack. It updates as you type, follows the caret, opens code on double-click, follows the VS Code theme, and supports **Uncommitted** and **Branch** comparison. Pull requests, the debugger overlay, tests to run, review comments, fields and refactorings other than rename are IntelliJ-only so far. It needs a trusted folder.
+- **VS Code:** **ReviewMap: Open Map** opens the same map in an editor tab beside the code. It is built from VS Code's own language features (document symbols, call hierarchy, type hierarchy), so it works for any language whose extension provides them: TypeScript and JavaScript out of the box, Java with the Java extension pack. It updates as you type, follows the caret, opens code on double-click, follows the VS Code theme, and supports **Uncommitted** and **Branch** comparison. Pull requests, the debugger overlay, tests to run, review comments, fields and refactorings other than rename are IntelliJ-only so far. It needs a trusted folder.
 - **Flowchart layout:** lines run at right angles in their own lanes, around boxes rather than through them. Click a line to open the code where the call is made; click again for the line's next call. The footer explains each line style.
 - **Every language the IDE understands:** besides the dedicated Java/Kotlin and Python extractors, a general one maps any other language from what every IntelliJ language plugin provides: the Structure view (classes and functions), Find Usages (what each declaration is) and reference resolution (calls). So JavaScript, TypeScript, Go, PHP, Ruby, Rust, C/C++ and others are mapped in the IntelliJ IDEs that support them (WebStorm, GoLand, PhpStorm, RubyMine, RustRover, CLion, IntelliJ IDEA Ultimate). It maps packages (folders), classes, functions and calls; inheritance and fields need a dedicated extractor. Markup and data files, build scripts, tests and vendored folders (`node_modules`, `vendor`...) are left out.
 - **Python:** with JetBrains' Python plugin installed (free, for IntelliJ IDEA Community or Ultimate), Python code is mapped too: packages from folders, classes (an `ABC` or `Protocol` subclass is an interface), a file's functions in a box named after it, calls through `self.x.method()`, and Git comparison. Tests (`tests/`, `test_*.py`) and virtualenvs are left out.
@@ -86,7 +86,7 @@ Measured on popular open-source projects (shallow clones, December 2026):
 - **Where the time goes:** the first map is read once, in the background; after that only changed files are re-read. In VS Code, the boxes come from each file's outline (most of nest's 20 s). Calls in TypeScript and JavaScript are read by the TypeScript compiler, VS Code's own copy, in one pass over the whole project in a background thread (nest: 1,500 files in 2 s; the language server took 6 minutes and found fewer calls). Other languages ask their language server one method at a time, which on a big project takes minutes the first time. Meanwhile the map shows its boxes, reads the changed files first, then the callers and callees of the changes, so a review is ready long before the rest.
 - **Switching branches, checking out a pull request, stepping through commits:** VS Code keeps the last few versions of every file it has read, so going back to a branch or commit seen before re-reads nothing, and a file whose lines moved does not make the files calling into it be read again. The cache lives in the workspace's storage, so this carries over between sessions.
 - **Large maps open on the Packages view** (over 300 classes): select a package and press Enter to see its classes. The layout runs in a background worker, so the map never freezes; a map with many lines gets quicker layout settings (django's package view: 3 s instead of 16 s). Maps of over 120 boxes are packed tighter, and zoomed far out, package and class titles grow so they stay readable. A very dense package can still lay out very wide (django's `db.models`, 544 boxes): use Review or **Show callers / callees** to work on a slice of it.
-- **Measuring:** `gradlew test --tests *ExtractBenchmarkTest -Dcodemap.benchmark=<source folder>` times the IntelliJ extractors on any project. `npm run bench -- <git folder> [<ref>]` (in `vscode/`) times VS Code on a project: the first map with a pull-request-sized change, then switching to `<ref>` (default `HEAD~30`) and back; `CODEMAP_NO_COMPILER=1` measures the language-server path instead. Both IDEs log each map's size and timings (IntelliJ: idea.log, "CodeMap map"; VS Code: the CodeMap output channel).
+- **Measuring:** `gradlew test --tests *ExtractBenchmarkTest -Dcodemap.benchmark=<source folder>` times the IntelliJ extractors on any project. `npm run bench -- <git folder> [<ref>]` (in `vscode/`) times VS Code on a project: the first map with a pull-request-sized change, then switching to `<ref>` (default `HEAD~30`) and back; `CODEMAP_NO_COMPILER=1` measures the language-server path instead. Both IDEs log each map's size and timings (IntelliJ: idea.log, "ReviewMap map"; VS Code: the ReviewMap output channel).
 
 ## Develop
 
@@ -102,7 +102,7 @@ cd webview; npm install; npm run dev
 cd intellij; .\gradlew.bat runIde
 ```
 
-That starts a sandbox IntelliJ IDEA with the plugin installed. Open a Java or Kotlin project and open the **CodeMap** tool window on the right.
+That starts a sandbox IntelliJ IDEA with the plugin installed. Open a Java or Kotlin project and open the **ReviewMap** tool window on the right.
 
 **VS Code extension** (builds the web UI into `vscode/media`):
 
@@ -110,7 +110,7 @@ That starts a sandbox IntelliJ IDEA with the plugin installed. Open a Java or Ko
 cd vscode; npm install; npm run build
 ```
 
-Then open the `vscode` folder in VS Code and press F5, or run `code --extensionDevelopmentPath=<path to vscode> <project>`. Run **CodeMap: Open Map** from the Command Palette.
+Then open the `vscode` folder in VS Code and press F5, or run `code --extensionDevelopmentPath=<path to vscode> <project>`. Run **ReviewMap: Open Map** from the Command Palette.
 
 **Unit tests** (no IDE window needed): each extractor maps a small sample project and checks its packages, classes, methods, calls, call sites, inheritance, fields and base revisions. Java, Kotlin and Python have their own; the general extractor is tested on Groovy and against the Java extractor's answers.
 

@@ -336,7 +336,7 @@ function runLayout(anchor: Anchor | null = null) {
       }
     })
     .catch((e: unknown) => {
-      console.error('CodeMap layout failed', e);
+      console.error('ReviewMap layout failed', e);
       host.send({ type: 'log', text: `Layout failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}` });
     });
 }

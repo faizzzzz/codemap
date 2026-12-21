@@ -109,7 +109,7 @@ class DebugStack(
             override fun errorOccurred(errorMessage: String) {
                 if (done) return
                 done = true
-                thisLogger().info("CodeMap could not read the call stack: $errorMessage")
+                thisLogger().info("ReviewMap could not read the call stack: $errorMessage")
                 resolve(gen, session, stack, frames, current)
             }
 

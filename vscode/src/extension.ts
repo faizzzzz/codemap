@@ -35,7 +35,7 @@ export interface CodeMapApi {
 }
 
 export function activate(context: vscode.ExtensionContext): CodeMapApi {
-  const log = vscode.window.createOutputChannel('CodeMap', { log: true });
+  const log = vscode.window.createOutputChannel('ReviewMap', { log: true });
   const service = new MapService(context, log);
   context.subscriptions.push(
     log,
@@ -229,7 +229,7 @@ class MapService implements vscode.Disposable {
     }
     this.running = true;
     try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'CodeMap: updating the map' }, () => this.build());
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'ReviewMap: updating the map' }, () => this.build());
     } catch (e) {
       this.log.error(`Map update failed: ${e instanceof Error ? e.stack : e}`);
     } finally {
@@ -362,7 +362,7 @@ class MapPanel {
       MapPanel.current.panel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel(MapPanel.viewType, 'CodeMap', vscode.ViewColumn.Beside, {
+    const panel = vscode.window.createWebviewPanel(MapPanel.viewType, 'ReviewMap', vscode.ViewColumn.Beside, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')],
@@ -389,7 +389,7 @@ class MapPanel {
     const html = path.join(context.extensionPath, 'media', 'index.html');
     panel.webview.html = fs.existsSync(html)
       ? fs.readFileSync(html, 'utf8')
-      : '<html><body>The CodeMap UI was not built. Run <code>npm run build</code> in the vscode folder.</body></html>';
+      : '<html><body>The ReviewMap UI was not built. Run <code>npm run build</code> in the vscode folder.</body></html>';
 
     this.disposables.push(
       panel.webview.onDidReceiveMessage((m: UiMessage) => this.handle(m)),

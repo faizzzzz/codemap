@@ -116,7 +116,7 @@ export function openSettingsDialog(current: Settings, onChange: (s: Settings) =>
   const box = document.createElement('div');
   box.id = 'settings-dialog';
   box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', 'CodeMap settings');
+  box.setAttribute('aria-label', 'ReviewMap settings');
 
   const select = (key: keyof Settings, label: string, options: Array<[string, string]>, hint = '') =>
     `<label class="row"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><select data-key="${key}">${options

@@ -13,7 +13,7 @@ class CodeMapToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val factory = ContentFactory.getInstance()
         if (!JBCefApp.isSupported()) {
-            val label = JBLabel("CodeMap needs JCEF (the embedded browser), which this IDE runtime does not support.", SwingConstants.CENTER)
+            val label = JBLabel("ReviewMap needs JCEF (the embedded browser), which this IDE runtime does not support.", SwingConstants.CENTER)
             toolWindow.contentManager.addContent(factory.createContent(label, null, false))
             return
         }

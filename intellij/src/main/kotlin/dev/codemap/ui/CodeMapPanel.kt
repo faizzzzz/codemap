@@ -137,7 +137,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 browser: CefBrowser, level: CefSettings.LogSeverity, message: String, source: String, line: Int,
             ): Boolean {
                 if (level == CefSettings.LogSeverity.LOGSEVERITY_ERROR || level == CefSettings.LogSeverity.LOGSEVERITY_WARNING) {
-                    thisLogger().warn("CodeMap page: $message ($source:$line)")
+                    thisLogger().warn("ReviewMap page: $message ($source:$line)")
                 }
                 return false
             }
@@ -152,7 +152,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
         }, browser.cefBrowser)
 
         val html = javaClass.getResource("/webview/index.html")?.readText()
-            ?: "<html><body>CodeMap UI was not built. Run <code>gradlew buildWebview</code>.</body></html>"
+            ?: "<html><body>ReviewMap UI was not built. Run <code>gradlew buildWebview</code>.</body></html>"
         browser.loadHTML(html)
 
         service.addListener(this) { graph -> if (pageReady) sendGraph(graph) }
@@ -208,7 +208,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
                 val id = msg.str("nodeId") ?: return
                 ApplicationManager.getApplication().invokeLater {
                     val error = runCatching { actions.refactor(action, id, msg.str("name")) }
-                        .getOrElse { e -> thisLogger().warn("CodeMap refactoring failed", e); e.message ?: "Refactoring failed" }
+                        .getOrElse { e -> thisLogger().warn("ReviewMap refactoring failed", e); e.message ?: "Refactoring failed" }
                     if (error != null) post(mapOf("type" to "notice", "text" to error, "error" to true))
                 }
             }
@@ -233,10 +233,10 @@ class CodeMapPanel(private val project: Project) : Disposable {
                     if (error == null) fetchComments(force = true)
                 }
             }
-            "log" -> if (msg.str("level") == "info") thisLogger().info("CodeMap page: ${msg.str("text")}")
-                else thisLogger().warn("CodeMap page error: ${msg.str("text")}")
+            "log" -> if (msg.str("level") == "info") thisLogger().info("ReviewMap page: ${msg.str("text")}")
+                else thisLogger().warn("ReviewMap page error: ${msg.str("text")}")
             "openUrl" ->msg.str("url")?.takeIf { it.startsWith("https://") }?.let(BrowserUtil::browse)
-            else -> thisLogger().debug("Unknown CodeMap message: $raw")
+            else -> thisLogger().debug("Unknown ReviewMap message: $raw")
         }
     }
 
@@ -254,7 +254,7 @@ class CodeMapPanel(private val project: Project) : Disposable {
         try {
             task()
         } catch (e: Exception) {
-            thisLogger().warn("CodeMap request failed", e)
+            thisLogger().warn("ReviewMap request failed", e)
             post(mapOf("type" to "notice", "text" to "Failed: ${e.message}", "error" to true))
         }
     }

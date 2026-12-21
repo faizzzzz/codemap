@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "displayName": "CodeMap",
+  "displayName": "ReviewMap",
   "description": "A live architecture map of your code, built for reviewing changes: packages, classes and call graphs instead of lines.",
   "publisher": "codemap",
   "version": "0.1.0",
@@ -37,7 +37,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "CodeMap runs git in the workspace, and needs language support that Restricted Mode turns off."
+      "description": "ReviewMap runs git in the workspace, and needs language support that Restricted Mode turns off."
     },
     "virtualWorkspaces": false
   },
@@ -49,17 +49,17 @@
       {
         "command": "codemap.open",
         "title": "Open Map",
-        "category": "CodeMap",
+        "category": "ReviewMap",
         "icon": "$(type-hierarchy)"
       },
       {
         "command": "codemap.refresh",
         "title": "Rebuild Map",
-        "category": "CodeMap"
+        "category": "ReviewMap"
       }
     ],
     "configuration": {
-      "title": "CodeMap",
+      "title": "ReviewMap",
       "properties": {
         "codemap.include": {
           "type": "string",

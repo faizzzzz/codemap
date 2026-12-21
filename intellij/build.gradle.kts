@@ -35,7 +35,7 @@ dependencies {
         intellijIdeaCommunity("2025.1.7.2")
         // Java PSI + UAST. Kotlin files are read through UAST, which the bundled Kotlin plugin provides at runtime.
         bundledPlugin("com.intellij.java")
-        // Python PSI, an optional dependency: CodeMap maps Python code when the Python plugin is installed.
+        // Python PSI, an optional dependency: ReviewMap maps Python code when the Python plugin is installed.
         // Its only 2025.1 build on the Marketplace needs 2025.1.7 (251.29188) or later.
         plugin("PythonCore", "251.29188.72")
         // For the tests only: Kotlin (read through UAST) and Groovy, which exercises the general extractor.
@@ -78,7 +78,7 @@ intellijPlatform {
     }
 }
 
-// The sandbox hot-reloads a plugin whose jar changed since the last run. CodeMap is not
+// The sandbox hot-reloads a plugin whose jar changed since the last run. ReviewMap is not
 // unload-safe yet, so that reload leaves it half-loaded and the tool window blank.
 // Restart the sandbox after rebuilding instead.
 tasks.test {
@@ -93,7 +93,7 @@ tasks.runIde {
     autoReload = false
     // Each map is also written here as JSON, for checking the extractors without reading the screen.
     systemProperty("codemap.dump", layout.buildDirectory.file("codemap-graph.json").get().asFile.absolutePath)
-    // Opens the CodeMap tool window in every project, so measuring on a project needs no clicks.
+    // Opens the ReviewMap tool window in every project, so measuring on a project needs no clicks.
     systemProperty("codemap.autoOpen", "true")
     // The sandbox trusts every project it opens: no "Trust project?" dialog in the way of a measuring run.
     systemProperty("idea.trust.all.projects", "true")

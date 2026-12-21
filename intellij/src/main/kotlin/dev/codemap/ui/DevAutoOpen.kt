@@ -9,13 +9,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * Development aid: with -Dcodemap.autoOpen=true (set by `gradlew runIde`), every project opens the
- * CodeMap tool window, so the map builds without anyone clicking (for measuring on real projects).
+ * ReviewMap tool window, so the map builds without anyone clicking (for measuring on real projects).
  */
 class DevAutoOpen : ProjectActivity {
     override suspend fun execute(project: Project) {
         if (System.getProperty("codemap.autoOpen") != "true") return
         withContext(Dispatchers.EDT) {
-            ToolWindowManager.getInstance(project).getToolWindow("CodeMap")?.show()
+            ToolWindowManager.getInstance(project).getToolWindow("ReviewMap")?.show()
         }
     }
 }

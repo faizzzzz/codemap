@@ -39,12 +39,12 @@ async function main() {
       const find = (dir: string): string | undefined => {
         for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
           const p = path.join(dir, e.name);
-          if (e.isDirectory()) { const f = find(p); if (f) return f; } else if (e.name === 'CodeMap.log') return p;
+          if (e.isDirectory()) { const f = find(p); if (f) return f; } else if (e.name === 'ReviewMap.log') return p;
         }
         return undefined;
       };
       const log = find(logs);
-      if (log) fs.copyFileSync(log, path.join(keep, 'CodeMap.log'));
+      if (log) fs.copyFileSync(log, path.join(keep, 'ReviewMap.log'));
     }
     fs.rmSync(root, { recursive: true, force: true });
   }

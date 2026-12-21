@@ -136,7 +136,7 @@ class CodeMapService(private val project: Project) : Disposable {
         val snapshot = try {
             git.snapshot(mode)
         } catch (e: Exception) {
-            thisLogger().warn("CodeMap git comparison failed", e)
+            thisLogger().warn("ReviewMap git comparison failed", e)
             GitSnapshot(mode, error = "git failed: ${e.message}")
         }
         val gitMs = (System.nanoTime() - started) / 1_000_000
@@ -166,7 +166,7 @@ class CodeMapService(private val project: Project) : Disposable {
                     lastSize = summary
                     val rt = Runtime.getRuntime()
                     val heapMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
-                    thisLogger().info("CodeMap map: $summary; git ${gitMs} ms, extract ${extractMs} ms (${extractor.lastReread} files re-read), compare ${annotateMs} ms; IDE heap in use ${heapMb} MB")
+                    thisLogger().info("ReviewMap map: $summary; git ${gitMs} ms, extract ${extractMs} ms (${extractor.lastReread} files re-read), compare ${annotateMs} ms; IDE heap in use ${heapMb} MB")
                 }
                 // Development aid: the sandbox sets codemap.dump to a file that receives every map as JSON.
                 System.getProperty("codemap.dump")?.let { path ->

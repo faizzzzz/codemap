@@ -166,7 +166,7 @@ class DiffAnnotator(private val project: Project, private val extractor: GraphEx
         val summary = "${snap.label} @${comparison.base}: $files files, " + counts.joinToString()
         if (summary != lastSummary) {
             lastSummary = summary
-            thisLogger().info("CodeMap comparison: $summary")
+            thisLogger().info("ReviewMap comparison: $summary")
         }
         return graph.copy(nodes = annotated, edges = edges, comparison = comparison.copy(files = files))
     }

@@ -42,7 +42,7 @@ async function main() {
     });
     passed = true;
   } finally {
-    // Kept after a failure: the demo, and the extension's log under user/logs/…/codemap.codemap/CodeMap.log.
+    // Kept after a failure: the demo, and the extension's log under user/logs/…/codemap.codemap/ReviewMap.log.
     if (passed) fs.rmSync(root, { recursive: true, force: true });
     else console.error(`Kept for a look: ${root}`);
   }
